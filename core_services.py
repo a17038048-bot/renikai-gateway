@@ -52,6 +52,54 @@ def sign_release_payload(private_key_b64: str, version: str, sha256_hex: str, ma
 
 
 @dataclass
+class MasterKeyPool:
+    """Round-robin / failover pool of master provider API keys.
+    
+    Accepts comma-, semicolon-, or newline-separated keys in MASTER_API_KEY.
+    Rotates keys across requests to spread quota/rate-limits and automatically
+    skips keys experiencing 429 (Rate Limit) or 401/403 errors with a temporary cooldown.
+    """
+    keys: List[str]
+    cooldown_seconds: float = 60.0
+
+    def __post_init__(self):
+        self._index: int = 0
+        self._disabled_until: Dict[str, float] = {}
+
+    @classmethod
+    def from_env_string(cls, raw: str) -> "MasterKeyPool":
+        cleaned: List[str] = []
+        for line in str(raw or "").replace(";", "\n").replace(",", "\n").splitlines():
+            item = line.strip()
+            if item and item not in cleaned:
+                cleaned.append(item)
+        return cls(keys=cleaned)
+
+    def get_candidate_keys(self) -> List[str]:
+        if not self.keys:
+            return []
+        now = time.time()
+        # Filter out keys in cooldown
+        healthy = [k for k in self.keys if self._disabled_until.get(k, 0.0) <= now]
+        if not healthy:
+            # If all are cooling down, return all so we still attempt a request
+            healthy = list(self.keys)
+
+        # Rotate healthy keys to distribute load
+        start = self._index % len(healthy)
+        self._index = (self._index + 1) % max(1, len(healthy))
+        return healthy[start:] + healthy[:start]
+
+    def report_status(self, key: str, status_code: int):
+        now = time.time()
+        if status_code in (429, 401, 403, 503):
+            # Backoff this key for 60 seconds
+            self._disabled_until[key] = now + self.cooldown_seconds
+        elif 200 <= status_code < 400:
+            self._disabled_until.pop(key, None)
+
+
+@dataclass
 class VirtualKeyRecord:
     key_hash: str
     key_prefix: str

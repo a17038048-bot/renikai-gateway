@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from core_services import (
     GitHubPrivateReleaseProxy,
+    MasterKeyPool,
     SlidingWindowLimiter,
     SupabaseRestClient,
     VirtualKeyRecord,
@@ -33,6 +34,7 @@ from core_services import (
 
 UPSTREAM_BASE = os.environ.get("UPSTREAM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
 MASTER_API_KEY = os.environ.get("MASTER_API_KEY", "").strip()
+master_pool = MasterKeyPool.from_env_string(MASTER_API_KEY)
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -92,8 +94,9 @@ async def list_models(_key: VirtualKeyRecord = Depends(require_virtual_key)):
 
 @app.post("/v1/chat/completions")
 async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
-    if not MASTER_API_KEY:
-        raise HTTPException(status_code=503, detail="Upstream MASTER_API_KEY missing")
+    candidate_keys = master_pool.get_candidate_keys()
+    if not candidate_keys:
+        raise HTTPException(status_code=503, detail="Upstream MASTER_API_KEY missing or pool exhausted")
     body: Dict[str, Any] = await request.json()
     model = str(body.get("model") or "gemini-2.5-flash")
     est_tokens = max(64, len(str(body.get("messages") or "")) // 4)
@@ -101,43 +104,64 @@ async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(requi
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
 
-    headers = {
-        "Authorization": f"Bearer {MASTER_API_KEY}",
-        "Content-Type": "application/json",
-    }
     target_url = f"{UPSTREAM_BASE}/chat/completions"
 
     if bool(body.get("stream", False)):
         async def _stream_sse():
             completion_chars = 0
+            success = False
             async with httpx.AsyncClient(timeout=None, trust_env=False) as cli:
-                async with cli.stream("POST", target_url, headers=headers, json=body) as resp:
-                    if resp.status_code >= 400:
-                        err = await resp.aread()
-                        yield err
-                        return
-                    async for chunk in resp.aiter_bytes():
-                        completion_chars += len(chunk)
-                        yield chunk
-            try:
-                await db.record_usage(key_rec.key_hash, key_rec.key_prefix, model, est_tokens, max(1, completion_chars // 16))
-            except Exception:
-                pass
+                for active_key in candidate_keys:
+                    headers = {
+                        "Authorization": f"Bearer {active_key}",
+                        "Content-Type": "application/json",
+                    }
+                    async with cli.stream("POST", target_url, headers=headers, json=body) as resp:
+                        if resp.status_code in (429, 401, 403, 503) and len(candidate_keys) > 1:
+                            master_pool.report_status(active_key, resp.status_code)
+                            continue
+                        master_pool.report_status(active_key, resp.status_code)
+                        if resp.status_code >= 400:
+                            err = await resp.aread()
+                            yield err
+                            return
+                        success = True
+                        async for chunk in resp.aiter_bytes():
+                            completion_chars += len(chunk)
+                            yield chunk
+                        break
+            if success:
+                try:
+                    await db.record_usage(key_rec.key_hash, key_rec.key_prefix, model, est_tokens, max(1, completion_chars // 16))
+                except Exception:
+                    pass
 
         return StreamingResponse(_stream_sse(), media_type="text/event-stream")
 
+    last_resp: Optional[Response] = None
     async with httpx.AsyncClient(timeout=90.0, trust_env=False) as cli:
-        resp = await cli.post(target_url, headers=headers, json=body)
-    if resp.status_code < 400:
-        try:
-            payload = resp.json()
-            usage = payload.get("usage") or {}
-            pt = int(usage.get("prompt_tokens") or est_tokens)
-            ct = int(usage.get("completion_tokens") or 0)
-            await db.record_usage(key_rec.key_hash, key_rec.key_prefix, model, pt, ct, resp.status_code)
-        except Exception:
-            pass
-    return Response(content=resp.content, status_code=resp.status_code, media_type="application/json")
+        for active_key in candidate_keys:
+            headers = {
+                "Authorization": f"Bearer {active_key}",
+                "Content-Type": "application/json",
+            }
+            resp = await cli.post(target_url, headers=headers, json=body)
+            master_pool.report_status(active_key, resp.status_code)
+            if resp.status_code in (429, 401, 403, 503) and len(candidate_keys) > 1:
+                last_resp = Response(content=resp.content, status_code=resp.status_code, media_type="application/json")
+                continue
+            if resp.status_code < 400:
+                try:
+                    payload = resp.json()
+                    usage = payload.get("usage") or {}
+                    pt = int(usage.get("prompt_tokens") or est_tokens)
+                    ct = int(usage.get("completion_tokens") or 0)
+                    await db.record_usage(key_rec.key_hash, key_rec.key_prefix, model, pt, ct, resp.status_code)
+                except Exception:
+                    pass
+            return Response(content=resp.content, status_code=resp.status_code, media_type="application/json")
+
+    return last_resp or Response(content=b'{"error": "All master keys failed"}', status_code=502, media_type="application/json")
 
 
 @app.get("/updates/latest")
