@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -58,6 +59,43 @@ limiter = SlidingWindowLimiter(window_sec=60.0)
 db = SupabaseRestClient(SUPABASE_URL, SUPABASE_KEY)
 gh_proxy = GitHubPrivateReleaseProxy(GITHUB_RELEASES_REPO, GITHUB_TOKEN)
 _tg_poller_task: Optional[asyncio.Task] = None
+MAINTENANCE_STATE: Dict[str, Any] = {
+    "enabled": False,
+    "message": "🔧 Ведутся технические работы. Попробуйте чуть позже.",
+}
+CHAT_MESSAGES: List[Dict[str, Any]] = []
+
+
+def _record_chat_msg(tg_id: int, username: str, text: str, direction: str = "in") -> None:
+    CHAT_MESSAGES.append({
+        "telegram_id": int(tg_id),
+        "username": str(username or "").lstrip("@"),
+        "text": str(text or "")[:1000],
+        "direction": direction,
+        "time": time.strftime("%H:%M:%S", time.localtime()),
+    })
+    if len(CHAT_MESSAGES) > 200:
+        del CHAT_MESSAGES[:-200]
+
+
+async def _get_tg_rank(tg_id: Optional[int]) -> str:
+    if tg_id is None:
+        return "user"
+    if int(tg_id) in OWNER_TELEGRAM_IDS:
+        return "owner"
+    existing = await db.get_user_by_telegram_id(int(tg_id))
+    if not existing:
+        return "user"
+    return infer_rank_from_limits(
+        int(existing.get("daily_tokens") or 250000),
+        int(existing.get("rpm_limit") or 30),
+        telegram_id=tg_id,
+        owner_ids=OWNER_TELEGRAM_IDS,
+    )
+
+
+def _is_maintenance_bypass(rank: str) -> bool:
+    return rank in ("owner", "admin", "tester")
 
 
 def _tg_menu_markup() -> Dict[str, Any]:
@@ -108,16 +146,25 @@ async def _tg_handle_action(
     action: str,
 ) -> None:
     menu = _tg_menu_markup()
+    rank = await _get_tg_rank(int(tg_id))
+    if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rank):
+        await _tg_send(cli, chat_id, str(MAINTENANCE_STATE.get("message") or "🔧 Ведутся технические работы."))
+        return
+
     if action in ("start", "menu"):
         try:
+            default_rk = "owner" if int(tg_id) in OWNER_TELEGRAM_IDS else "user"
             existing = await db.get_user_by_telegram_id(int(tg_id))
+            is_new = existing is None
+            await db.ensure_tg_user_registered(int(tg_id), username, first_name, default_rank=default_rk)
             models = await db.resolve_models_for_user(int(tg_id))
-            if existing:
+            rk_title = RANKS_CONFIG.get(rank, RANKS_CONFIG["user"])["title"]
+            if not is_new:
                 await _tg_send(
                     cli,
                     chat_id,
                     f"<b>⚡ RenikAI — Главное меню</b>\n\n"
-                    f"Профиль: <code>@{username or first_name or tg_id}</code>\n"
+                    f"Профиль: <code>@{username or first_name or tg_id}</code> · {rk_title}\n"
                     f"Telegram ID: <code>{tg_id}</code>\n"
                     f"Доступно моделей: <b>{len(models)}</b>\n\n"
                     f"Выберите действие кнопками ниже:",
@@ -129,9 +176,10 @@ async def _tg_handle_action(
                     cli,
                     chat_id,
                     f"<b>👋 Добро пожаловать в RenikAI!</b>\n\n"
+                    f"Ваш ранг: <b>{rk_title}</b>\n"
                     f"Ваш код регистрации: <code>{code}</code>\n"
                     f"Telegram ID: <code>{tg_id}</code>\n\n"
-                    f"Введите код в программе <b>RenikAI</b> или используйте меню ниже:",
+                    f"Введите <b>@username (или ID) + код</b> в программе <b>RenikAI</b>:",
                     reply_markup=menu,
                 )
         except Exception as exc:
@@ -297,6 +345,15 @@ async def _telegram_bot_loop() -> None:
                         continue
                     username = str(user.get("username") or "").lstrip("@")
                     first_name = str(user.get("first_name") or "")
+                    if not text.startswith("/"):
+                        _record_chat_msg(int(tg_id), username or first_name, text, direction="in")
+                        await _tg_send(
+                            cli,
+                            int(chat_id),
+                            "💬 Ваше сообщение отправлено администратору RenikAI. Ожидайте ответа прямо здесь!",
+                            reply_markup=_tg_menu_markup(),
+                        )
+                        continue
                     cmd = text.split()[0].lower().split("@")[0].lstrip("/")
                     await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, cmd)
             except asyncio.CancelledError:
@@ -372,17 +429,23 @@ async def health():
 
 @app.post("/auth/telegram/exchange")
 async def auth_telegram_exchange(request: Request):
-    """Exchange a 6-digit Telegram bot login code for an automatic RenikAI session token."""
+    """Exchange a 6-digit Telegram bot code + Telegram @username or ID for an automatic RenikAI session token."""
     if not db.configured:
         raise HTTPException(status_code=503, detail="Database not configured")
     data = await request.json()
     code = str(data.get("code") or "").strip()
-    row = await db.consume_tg_auth_code(code)
+    identity = str(data.get("identity") or data.get("username") or data.get("telegram_id") or "").strip()
+    if not identity:
+        raise HTTPException(status_code=400, detail="Укажите ваш @username или Telegram ID")
+    row = await db.consume_tg_auth_code(code, identity=identity)
     if not row:
-        raise HTTPException(status_code=401, detail="Неверный или устаревший код из Telegram")
+        raise HTTPException(status_code=401, detail="Неверный код или @username / Telegram ID не совпадает")
     tg_id = int(row["telegram_id"])
     username = str(row.get("username") or "")
     first_name = str(row.get("first_name") or "")
+    rank = await _get_tg_rank(tg_id)
+    if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rank):
+        raise HTTPException(status_code=503, detail=str(MAINTENANCE_STATE.get("message") or "Технические работы"))
     raw_token, rec = await db.get_or_issue_user_token(tg_id, username=username, first_name=first_name)
     models = await db.resolve_models_for_user(tg_id)
     return {
@@ -391,14 +454,30 @@ async def auth_telegram_exchange(request: Request):
         "telegram_id": tg_id,
         "username": username,
         "first_name": first_name,
+        "rank": rank,
+        "rank_title": RANKS_CONFIG.get(rank, RANKS_CONFIG["user"])["title"],
         "daily_tokens": rec.daily_tokens,
         "rpm_limit": rec.rpm_limit,
         "models": models,
     }
 
 
+def _check_key_maintenance(key_rec: VirtualKeyRecord) -> None:
+    if not MAINTENANCE_STATE.get("enabled"):
+        return
+    rk = infer_rank_from_limits(
+        key_rec.daily_tokens,
+        key_rec.rpm_limit,
+        telegram_id=key_rec.telegram_id,
+        owner_ids=OWNER_TELEGRAM_IDS,
+    )
+    if not _is_maintenance_bypass(rk):
+        raise HTTPException(status_code=503, detail=str(MAINTENANCE_STATE.get("message") or "Технические работы"))
+
+
 @app.get("/v1/models")
 async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
+    _check_key_maintenance(key_rec)
     if db.configured:
         custom_models = await db.resolve_models_for_user(key_rec.telegram_id)
         if custom_models:
@@ -429,6 +508,7 @@ async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
 
 @app.post("/v1/chat/completions")
 async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
+    _check_key_maintenance(key_rec)
     candidates = await _resolve_upstream_candidates(key_rec.telegram_id)
     if not candidates:
         raise HTTPException(status_code=503, detail="Нет активных API-ключей. Добавьте ключ в админке /ui")
@@ -551,14 +631,17 @@ async def updates_download(version: str, _key: VirtualKeyRecord = Depends(requir
 
 @app.post("/auth/admin/telegram")
 async def auth_admin_telegram(request: Request):
-    """Login to Web Admin UI using a 6-digit code from @Renikaibot (requires Owner or Admin rank)."""
+    """Login to Web Admin UI using @username/ID + 6-digit code from @Renikaibot (requires Owner or Admin rank)."""
     if not db.configured:
         raise HTTPException(status_code=503, detail="Database not configured")
     data = await request.json()
     code = str(data.get("code") or "").strip()
-    row = await db.consume_tg_auth_code(code)
+    identity = str(data.get("identity") or "").strip()
+    if not identity:
+        raise HTTPException(status_code=400, detail="Введите ваш @username или Telegram ID")
+    row = await db.consume_tg_auth_code(code, identity=identity)
     if not row:
-        raise HTTPException(status_code=401, detail="Неверный или устаревший код из @Renikaibot")
+        raise HTTPException(status_code=401, detail="Неверный код или @username / Telegram ID не совпадает")
     tg_id = int(row["telegram_id"])
     username = str(row.get("username") or "")
     existing = await db.get_user_by_telegram_id(tg_id)
@@ -606,6 +689,52 @@ async def admin_set_user_rank(prefix: str, request: Request, _admin: None = Depe
         raise HTTPException(status_code=400, detail="Unknown rank")
     row = await db.set_user_rank(prefix, rank)
     return {"ok": True, "rank": rank, "rank_title": RANKS_CONFIG[rank]["title"], "row": row}
+
+
+@app.get("/admin/maintenance")
+async def admin_get_maintenance(_admin: None = Depends(require_admin)):
+    return dict(MAINTENANCE_STATE)
+
+
+@app.post("/admin/maintenance")
+async def admin_set_maintenance(request: Request, _admin: None = Depends(require_admin)):
+    data = await request.json()
+    MAINTENANCE_STATE["enabled"] = bool(data.get("enabled", False))
+    if "message" in data and str(data["message"]).strip():
+        MAINTENANCE_STATE["message"] = str(data["message"]).strip()[:300]
+    return {"ok": True, **MAINTENANCE_STATE}
+
+
+@app.get("/admin/chat")
+async def admin_get_chat(_admin: None = Depends(require_admin)):
+    return {"messages": list(reversed(CHAT_MESSAGES[-100:]))}
+
+
+@app.post("/admin/chat/send")
+async def admin_send_chat(request: Request, _admin: None = Depends(require_admin)):
+    if not TELEGRAM_BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured")
+    data = await request.json()
+    tg_raw = str(data.get("telegram_id") or "").strip()
+    if not tg_raw.isdigit():
+        raise HTTPException(status_code=400, detail="Укажите числовой Telegram ID получателя")
+    tg_id = int(tg_raw)
+    msg_text = str(data.get("text") or "").strip()
+    if not msg_text:
+        raise HTTPException(status_code=400, detail="Введите текст сообщения")
+    async with httpx.AsyncClient(timeout=15.0, trust_env=False) as cli:
+        r = await cli.post(
+            f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
+            json={
+                "chat_id": tg_id,
+                "text": f"<b>💬 Сообщение от администратора RenikAI:</b>\n\n{msg_text}",
+                "parse_mode": "HTML",
+            },
+        )
+        if r.status_code >= 400:
+            raise HTTPException(status_code=502, detail=f"Telegram API {r.status_code}: {r.text[:150]}")
+    _record_chat_msg(tg_id, "admin", msg_text, direction="out")
+    return {"ok": True}
 
 
 @app.post("/admin/keys")
@@ -755,7 +884,8 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
   <p style="color:var(--mut);margin:0 0 14px;font-size:13px">Вход в панель управления (только для Владельца и Админов через <b>@Renikaibot</b> или по секретному ключу)</p>
   <div class="row" style="margin-bottom:10px">
     <a href="https://t.me/Renikaibot" target="_blank" style="text-decoration:none"><button type="button">🤖 Открыть @Renikaibot (/login)</button></a>
-    <input id="tgCode" placeholder="6-значный код из @Renikaibot" style="width:220px" maxlength="12">
+    <input id="tgIdentity" placeholder="@username или Telegram ID" style="width:200px">
+    <input id="tgCode" placeholder="6-значный код" style="width:150px" maxlength="12">
     <button onclick="loginViaTelegram()">Войти через Telegram</button>
   </div>
   <div class="row">
@@ -766,18 +896,20 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 </div>
 
 <div id="adminBody" style="display:none">
-<div class="card" style="padding:12px 18px;display:flex;justify-content:space-between;align-items:center">
+<div class="card" style="padding:12px 18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
   <span id="authInfo" style="font-size:13px;color:#86efac;font-weight:600">✅ Авторизован</span>
-  <div style="display:flex;gap:10px;align-items:center">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <span id="toast" style="font-size:12.5px;color:#7dd3fc"></span>
+    <button id="maintBtn" onclick="toggleMaintenance()">🔧 Техработы: Выкл</button>
     <button class="danger" onclick="logoutAdmin()">Выйти</button>
   </div>
 </div>
 
 <div class="tabs">
-  <div class="tab active" onclick="showTab('keys',this)">API-ключи провайдеров</div>
-  <div class="tab" onclick="showTab('models',this)">Модели и шаблоны</div>
-  <div class="tab" onclick="showTab('users',this)">Пользователи и ранги</div>
+  <div class="tab active" onclick="showTab('keys',this)">🔑 API-ключи</div>
+  <div class="tab" onclick="showTab('models',this)">🤖 Модели и шаблоны</div>
+  <div class="tab" onclick="showTab('users',this)">👥 Пользователи и ранги</div>
+  <div class="tab" onclick="showTab('chat',this)">💬 Чат с пользователями</div>
 </div>
 
 <div id="pane-keys" class="pane active">
@@ -852,6 +984,22 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
   </div>
 </div>
 
+<div id="pane-chat" class="pane">
+  <div class="card">
+    <h2>Отправить сообщение пользователю через @Renikaibot</h2>
+    <div class="row">
+      <input id="c_tg" placeholder="Telegram ID получателя" style="width:200px">
+      <input id="c_txt" placeholder="Текст сообщения..." style="flex:1;min-width:260px">
+      <button onclick="sendChatMsg()">📨 Отправить в Telegram</button>
+      <button onclick="loadChat()">🔄 Обновить</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>История сообщений с пользователями</h2>
+    <div id="chat_list" style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto"></div>
+  </div>
+</div>
+
 </div><!-- /adminBody -->
 </div><script>
 const URLS={openrouter:'https://openrouter.ai/api/v1',gemini:'https://generativelanguage.googleapis.com/v1beta/openai',openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com/v1',custom:''};
@@ -872,7 +1020,7 @@ async function enterAdmin(secret,info){
   document.getElementById('loginCard').style.display='none';
   document.getElementById('adminBody').style.display='block';
   document.getElementById('authInfo').innerText=info||'✅ Авторизован';
-  await Promise.all([loadProviderKeys(),loadModels(),loadUsers()]);
+  await Promise.all([loadProviderKeys(),loadModels(),loadUsers(),loadMaintenance(),loadChat()]);
 }
 function logoutAdmin(){
   ADMIN_TOK=''; sessionStorage.removeItem('renik_admin_tok');
@@ -880,9 +1028,10 @@ function logoutAdmin(){
   document.getElementById('loginCard').style.display='block';
 }
 async function loginViaTelegram(){
+  const identity=document.getElementById('tgIdentity').value.trim();
   const code=document.getElementById('tgCode').value.trim();
-  if(!code){document.getElementById('status').innerText='❌ Введите 6-значный код из @Renikaibot';return;}
-  const r=await fetch('/auth/admin/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+  if(!identity||!code){document.getElementById('status').innerText='❌ Введите @username (или ID) и 6-значный код';return;}
+  const r=await fetch('/auth/admin/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity,code})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){document.getElementById('status').innerText='❌ '+(d.detail||'Ошибка входа');return;}
   await enterAdmin(d.admin_secret,'✅ '+d.rank_title+': @'+(d.username||d.telegram_id));
@@ -965,14 +1114,59 @@ async function loadUsers(){
       <select onchange="setUserRank('${encodeURIComponent(k.key_prefix)}',this.value)">
         <option value="owner" ${k.rank==='owner'?'selected':''}>👑 Владелец</option>
         <option value="admin" ${k.rank==='admin'?'selected':''}>🛡️ Админ</option>
+        <option value="tester" ${k.rank==='tester'?'selected':''}>🧪 Тестер</option>
         <option value="premium" ${k.rank==='premium'?'selected':''}>💎 Премиум</option>
         <option value="user" ${k.rank==='user'?'selected':''}>👤 Пользователь</option>
       </select>
     </td>
     <td>${k.daily_tokens===0?'Безлимит':(k.tokens_used_day+'/'+k.daily_tokens)}</td>
     <td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'OK':'OFF'}</span></td>
-    <td><button onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button></td>
+    <td>
+      <button onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button>
+      ${k.telegram_id?`<button onclick="quickChat('${k.telegram_id}')">💬</button>`:''}
+    </td>
   </tr>`).join('');
+}
+let MAINT_ON=false;
+async function loadMaintenance(){
+  const r=await fetch('/admin/maintenance',{headers:H()}); if(!r.ok)return;
+  const d=await r.json(); MAINT_ON=!!d.enabled;
+  const b=document.getElementById('maintBtn');
+  if(b){b.innerText=MAINT_ON?'🔧 Техработы: ВКЛ':'🔧 Техработы: Выкл'; b.style.borderColor=MAINT_ON?'#f59e0b':'rgba(56,189,248,.45)';}
+}
+async function toggleMaintenance(){
+  const r=await fetch('/admin/maintenance',{method:'POST',headers:H(),body:JSON.stringify({enabled:!MAINT_ON})});
+  if(!r.ok){notify('❌ Ошибка переключения техработ',true);return;}
+  await loadMaintenance();
+  notify(MAINT_ON?'🔧 Техработы ВКЛЮЧЕНЫ (доступ у Владельца, Админа и Тестера)':'✅ Техработы ВЫКЛЮЧЕНЫ (открыто для всех)');
+}
+function quickChat(tgId){
+  document.getElementById('c_tg').value=tgId;
+  const tab=document.querySelectorAll('.tab')[3];
+  if(tab) showTab('chat',tab);
+}
+async function loadChat(){
+  const r=await fetch('/admin/chat',{headers:H()}); if(!r.ok)return;
+  const d=await r.json();
+  const box=document.getElementById('chat_list');
+  const msgs=d.messages||[];
+  if(!msgs.length){box.innerHTML='<div style="color:var(--mut);font-size:13px">Пока нет сообщений. Когда пользователь напишет боту @Renikaibot, сообщение появится здесь.</div>';return;}
+  box.innerHTML=msgs.map(m=>`<div style="padding:10px 12px;border-radius:10px;background:${m.direction==='out'?'rgba(56,189,248,.12)':'rgba(255,255,255,.04)'};border:1px solid var(--border)">
+    <div style="font-size:11.5px;color:var(--mut);margin-bottom:4px">
+      ${m.direction==='out'?'<b>➡️ Вы пользователю</b>':'<b>📩 От пользователя</b>'} · <code>${m.telegram_id}</code> (${m.username||'-'}) · ${m.time}
+      <button style="padding:2px 8px;font-size:11px;margin-left:8px" onclick="document.getElementById('c_tg').value='${m.telegram_id}'">Ответить</button>
+    </div>
+    <div style="font-size:13px">${(m.text||'').replace(/</g,'&lt;')}</div>
+  </div>`).join('');
+}
+async function sendChatMsg(){
+  const tg=document.getElementById('c_tg').value.trim();
+  const txt=document.getElementById('c_txt').value.trim();
+  if(!tg||!txt){notify('❌ Укажите Telegram ID и текст сообщения',true);return;}
+  const r=await fetch('/admin/chat/send',{method:'POST',headers:H(),body:JSON.stringify({telegram_id:tg,text:txt})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
+  document.getElementById('c_txt').value=''; notify('✅ Сообщение отправлено в Telegram!'); loadChat();
 }
 async function setUserRank(prefixEnc,rank){
   const r=await fetch('/admin/keys/'+prefixEnc+'/rank',{method:'POST',headers:H(),body:JSON.stringify({rank})});

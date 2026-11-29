@@ -100,10 +100,11 @@ class MasterKeyPool:
 
 
 RANKS_CONFIG: Dict[str, Dict[str, Any]] = {
-    "owner": {"title": "Владелец", "daily_tokens": 0, "rpm_limit": 120, "tpm_limit": 240000},
-    "admin": {"title": "Админ", "daily_tokens": 0, "rpm_limit": 90, "tpm_limit": 180000},
-    "premium": {"title": "Премиум", "daily_tokens": 1000000, "rpm_limit": 60, "tpm_limit": 120000},
-    "user": {"title": "Пользователь", "daily_tokens": 250000, "rpm_limit": 30, "tpm_limit": 60000},
+    "owner": {"title": "👑 Владелец", "daily_tokens": 0, "rpm_limit": 120, "tpm_limit": 240000},
+    "admin": {"title": "🛡️ Админ", "daily_tokens": 0, "rpm_limit": 90, "tpm_limit": 180000},
+    "tester": {"title": "🧪 Тестер", "daily_tokens": 500000, "rpm_limit": 60, "tpm_limit": 120000},
+    "premium": {"title": "💎 Премиум", "daily_tokens": 1000000, "rpm_limit": 60, "tpm_limit": 120000},
+    "user": {"title": "👤 Пользователь", "daily_tokens": 250000, "rpm_limit": 30, "tpm_limit": 60000},
 }
 
 
@@ -114,6 +115,8 @@ def infer_rank_from_limits(daily_tokens: int, rpm_limit: int, telegram_id: Optio
         return "owner" if int(rpm_limit or 0) >= 120 else "admin"
     if int(daily_tokens or 0) >= 900000:
         return "premium"
+    if int(daily_tokens or 0) >= 450000 and int(rpm_limit or 0) >= 55:
+        return "tester"
     return "user"
 
 
@@ -599,7 +602,7 @@ class SupabaseRestClient:
             r.raise_for_status()
         return code
 
-    async def consume_tg_auth_code(self, code: str) -> Optional[Dict[str, Any]]:
+    async def consume_tg_auth_code(self, code: str, identity: str = "") -> Optional[Dict[str, Any]]:
         clean = str(code or "").strip()
         if not clean:
             return None
@@ -613,12 +616,48 @@ class SupabaseRestClient:
             if not rows:
                 return None
             row = rows[0]
+            ident = str(identity or "").strip().lstrip("@").lower()
+            if not ident:
+                return None
+            tg_id_str = str(row.get("telegram_id") or "").strip()
+            tg_user = str(row.get("username") or "").strip().lstrip("@").lower()
+            if ident != tg_id_str and (not tg_user or ident != tg_user):
+                return None
             await cli.patch(
                 f"{self.base_url}/rest/v1/tg_auth_codes?code=eq.{clean}",
                 headers=self._headers(),
                 json={"used": True},
             )
         return row
+
+    async def ensure_tg_user_registered(
+        self,
+        telegram_id: int,
+        username: str = "",
+        first_name: str = "",
+        default_rank: str = "user",
+    ) -> Dict[str, Any]:
+        """Ensure a Telegram user has a row in virtual_keys so they immediately appear in Admin UI."""
+        existing = await self.get_user_by_telegram_id(int(telegram_id))
+        if existing:
+            return existing
+        spec = RANKS_CONFIG.get(default_rank, RANKS_CONFIG["user"])
+        label = f"@{username}" if username else (first_name or f"tg_{telegram_id}")
+        _, rec = await self.create_key(
+            label=label,
+            rpm_limit=int(spec["rpm_limit"]),
+            tpm_limit=int(spec["tpm_limit"]),
+            daily_tokens=int(spec["daily_tokens"]),
+            telegram_id=int(telegram_id),
+        )
+        return {
+            "key_prefix": rec.key_prefix,
+            "label": rec.label,
+            "telegram_id": rec.telegram_id,
+            "daily_tokens": rec.daily_tokens,
+            "rpm_limit": rec.rpm_limit,
+            "is_active": True,
+        }
 
     async def get_user_by_telegram_id(self, telegram_id: int) -> Optional[Dict[str, Any]]:
         url = f"{self.base_url}/rest/v1/virtual_keys?telegram_id=eq.{int(telegram_id)}&is_active=eq.true&limit=1"
