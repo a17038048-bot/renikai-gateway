@@ -95,17 +95,41 @@ async def _telegram_bot_loop() -> None:
                     first_name = str(user.get("first_name") or "")
                     cmd = text.split()[0].lower().split("@")[0]
 
-                    if cmd in ("/start", "/login", "/register", "/code"):
+                    if cmd == "/start":
+                        try:
+                            existing = await db.get_user_by_telegram_id(int(tg_id))
+                            if existing:
+                                models = await db.resolve_models_for_user(int(tg_id))
+                                await _tg_send(
+                                    cli,
+                                    chat_id,
+                                    f"<b>✅ Вы уже зарегистрированы в RenikAI!</b>\n\n"
+                                    f"Профиль: <code>@{username or first_name or tg_id}</code>\n"
+                                    f"Telegram ID: <code>{tg_id}</code>\n"
+                                    f"Доступно моделей: <b>{len(models)}</b>\n\n"
+                                    f"Если нужно войти на новом устройстве, отправьте /login",
+                                )
+                            else:
+                                code = await db.create_tg_auth_code(int(tg_id), username, first_name)
+                                await _tg_send(
+                                    cli,
+                                    chat_id,
+                                    f"<b>👋 Добро пожаловать в RenikAI!</b>\n\n"
+                                    f"Ваш код регистрации: <code>{code}</code>\n"
+                                    f"Ваш Telegram ID: <code>{tg_id}</code>\n\n"
+                                    f"Введите этот код в программе <b>RenikAI</b> — "
+                                    f"доступ, модели и лимиты подключатся автоматически!",
+                                )
+                        except Exception as exc:
+                            await _tg_send(cli, chat_id, f"❌ Ошибка: {exc}")
+                    elif cmd in ("/login", "/register", "/code"):
                         try:
                             code = await db.create_tg_auth_code(int(tg_id), username, first_name)
                             await _tg_send(
                                 cli,
                                 chat_id,
-                                f"<b>👋 Добро пожаловать в RenikAI!</b>\n\n"
-                                f"Ваш код входа / регистрации: <code>{code}</code>\n"
-                                f"Ваш Telegram ID: <code>{tg_id}</code>\n\n"
-                                f"Введите этот код в программе <b>RenikAI</b> (вкладка Telegram) — "
-                                f"доступ, модели и лимиты подключатся автоматически!",
+                                f"<b>🔑 Код для входа в RenikAI:</b> <code>{code}</code>\n"
+                                f"Ваш Telegram ID: <code>{tg_id}</code>",
                             )
                         except Exception as exc:
                             await _tg_send(cli, chat_id, f"❌ Ошибка генерации кода: {exc}")

@@ -582,6 +582,18 @@ class SupabaseRestClient:
             )
         return row
 
+    async def get_user_by_telegram_id(self, telegram_id: int) -> Optional[Dict[str, Any]]:
+        url = f"{self.base_url}/rest/v1/virtual_keys?telegram_id=eq.{int(telegram_id)}&is_active=eq.true&limit=1"
+        try:
+            async with self._client() as cli:
+                r = await cli.get(url, headers=self._headers())
+                if r.status_code >= 400:
+                    return None
+                rows = r.json() or []
+            return rows[0] if rows else None
+        except Exception:
+            return None
+
     async def get_or_issue_user_token(self, telegram_id: int, username: str = "", first_name: str = "") -> Tuple[str, VirtualKeyRecord]:
         """Issue a fresh personal access token for a Telegram user (revoking nothing, or creating if missing)."""
         label = f"@{username}" if username else (first_name or f"tg_{telegram_id}")
