@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RenikAI — Модульный ИИ-ассистент нового поколения</title>
+  <style>
+    :root {
+      --bg: #070a11;
+      --card: rgba(15, 21, 34, 0.86);
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #e6eef8;
+      --muted: #8ea0b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.16);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      background: radial-gradient(circle at 50% -10%, rgba(56,189,248,0.14), transparent 52%), var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .container { max-width: 980px; margin: 0 auto; padding: 48px 20px 64px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent-soft); color: #bae6fd;
+      border: 1px solid rgba(56,189,248,0.35); border-radius: 999px;
+      padding: 5px 14px; font-size: 12.5px; font-weight: 600;
+    }
+    h1 { font-size: clamp(32px, 5vw, 48px); margin: 18px 0 12px; letter-spacing: -0.02em; }
+    .lead { color: var(--muted); font-size: 17px; max-width: 680px; margin-bottom: 28px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 36px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 13px 22px; border-radius: 12px; font-weight: 700; font-size: 15px;
+      text-decoration: none; cursor: pointer; transition: 0.18s ease;
+    }
+    .btn-primary {
+      background: rgba(56,189,248,0.20); color: #f0f9ff;
+      border: 1px solid rgba(56,189,248,0.65);
+    }
+    .btn-primary:hover { background: rgba(56,189,248,0.30); transform: translateY(-1px); }
+    .btn-ghost {
+      background: rgba(255,255,255,0.04); color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-ghost:hover { background: rgba(255,255,255,0.09); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 24px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px;
+    }
+    .card h3 { margin: 0 0 8px; font-size: 16px; color: #f8fafc; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    code {
+      font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px;
+      background: rgba(255,255,255,0.06); padding: 2px 7px; border-radius: 6px;
+    }
+    footer { margin-top: 48px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <span class="pill" id="verPill">RenikAI Windows · Поиск последнего релиза...</span>
+    <h1>Интеллектуальный ИИ-кокпит для Windows</h1>
+    <p class="lead">
+      Единый десктопный центр: Antigravity-режимы, долгосрочная память, локальные и облачные модели,
+      глубокий веб-поиск, голосовой режим и защищённые автообновления с подписью Ed25519.
+    </p>
+    <div class="actions">
+      <a class="btn btn-primary" id="dlBtn" href="https://github.com/OWNER/REPO/releases/latest">Скачать RenikAI_Setup.exe</a>
+      <a class="btn btn-ghost" id="tgBtn" href="https://t.me/YourRenikBot">Получить ключ в Telegram</a>
+    </div>
+    <div id="metaBox" style="color:var(--muted);font-size:13px;margin-bottom:24px">
+      Требуется Windows 10/11 (x64) · Первичный установщик распространяется через GitHub Releases, обновления проверяются через SHA-256 и Ed25519.
+    </div>
+    <div class="grid">
+      <div class="card">
+        <h3>Мастер-ключ под защитой</h3>
+        <p>В программе используется только ваш персональный виртуальный ключ <code>sk-renik-...</code>. Реальные ключи провайдеров не покидают сервер.</p>
+      </div>
+      <div class="card">
+        <h3>Проверенные автообновления</h3>
+        <p>Модуль <code>updater.exe</code> проверяет TLS SPKI pin, SHA-256 контрольную сумму и криптографическую подпись Ed25519 перед заменой файлов.</p>
+      </div>
+      <div class="card">
+        <h3>Конструктор ИИ и режимы</h3>
+        <p>Билд, План, Грилинг, Глубокий поиск и Мульти-агент, а также автопереключение моделей при лимитах и экономия токенов.</p>
+      </div>
+    </div>
+    <footer>RenikAI Desktop · Cloudflare Pages + GitHub Releases + FastAPI Gateway</footer>
+  </div>
+  <script>
+    // Замените OWNER/REPO на ваш публичный репозиторий с первичным установщиком
+    const GITHUB_REPO = "OWNER/REPO";
+    (async () => {
+      if (GITHUB_REPO === "OWNER/REPO") return;
+      try {
+        const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
+        if (!res.ok) return;
+        const rel = await res.json();
+        const exe = (rel.assets || []).find(a => /RenikAI_Setup_.*\.exe$/i.test(a.name));
+        document.getElementById("verPill").textContent = `Последний релиз: ${rel.tag_name}`;
+        if (exe) {
+          const btn = document.getElementById("dlBtn");
+          btn.href = exe.browser_download_url;
+          btn.textContent = `Скачать ${exe.name} (${(exe.size / 1048576).toFixed(1)} МБ)`;
+        }
+      } catch (_) {}
+    })();
+  </script>
+</body>
+</html>

@@ -1,1 +1,1 @@
-# renikai-gateway
+# RenikAI Gateway, Updater and Cloud Infrastructure
