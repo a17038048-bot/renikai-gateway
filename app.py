@@ -28,6 +28,7 @@ from core_services import (
     MODEL_PRESETS,
     PROVIDER_BASE_URLS,
     RANKS_CONFIG,
+    AuthRateLimiter,
     GitHubPrivateReleaseProxy,
     MasterKeyPool,
     ProviderKeyRecord,
@@ -54,8 +55,27 @@ for _raw_id in os.environ.get("OWNER_TELEGRAM_IDS", "").split(","):
     if _raw_id.strip().isdigit():
         OWNER_TELEGRAM_IDS.add(int(_raw_id.strip()))
 
-app = FastAPI(title="RenikAI Cloud Gateway", version="1.1.0", docs_url=None, redoc_url=None)
+app = FastAPI(title="RenikAI Cloud Gateway", version="1.2.0", docs_url=None, redoc_url=None)
 limiter = SlidingWindowLimiter(window_sec=60.0)
+auth_limiter = AuthRateLimiter(max_attempts=6, window_sec=300.0)
+
+
+@app.middleware("http")
+async def _security_headers_middleware(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith(("/admin", "/auth")):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _client_ip(request: Request) -> str:
+    fwd = str(request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if fwd:
+        return fwd
+    return request.client.host if request.client else "unknown"
 db = SupabaseRestClient(SUPABASE_URL, SUPABASE_KEY)
 gh_proxy = GitHubPrivateReleaseProxy(GITHUB_RELEASES_REPO, GITHUB_TOKEN)
 _tg_poller_task: Optional[asyncio.Task] = None
@@ -398,10 +418,20 @@ async def require_virtual_key(authorization: Optional[str] = Header(default=None
     return rec
 
 
-def require_admin(x_admin_secret: Optional[str] = Header(default=None), authorization: Optional[str] = Header(default=None)) -> None:
+def require_admin(
+    request: Request,
+    x_admin_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    ip = _client_ip(request)
+    allowed, retry = auth_limiter.check_allowed(ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Слишком много неудачных попыток. Подождите {retry} сек.")
     token = str(x_admin_secret or _extract_bearer(authorization) or "").strip()
     if not ADMIN_SECRET or not constant_time_equals(token, ADMIN_SECRET):
+        auth_limiter.record_failure(ip)
         raise HTTPException(status_code=403, detail="Admin secret required")
+    auth_limiter.reset(ip)
 
 
 async def _resolve_upstream_candidates(telegram_id: Optional[int]) -> List[Tuple[str, str]]:
@@ -432,6 +462,10 @@ async def auth_telegram_exchange(request: Request):
     """Exchange a 6-digit Telegram bot code + Telegram @username or ID for an automatic RenikAI session token."""
     if not db.configured:
         raise HTTPException(status_code=503, detail="Database not configured")
+    ip = _client_ip(request)
+    allowed, retry = auth_limiter.check_allowed(ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Слишком много попыток входа. Подождите {retry} сек.")
     data = await request.json()
     code = str(data.get("code") or "").strip()
     identity = str(data.get("identity") or data.get("username") or data.get("telegram_id") or "").strip()
@@ -439,7 +473,9 @@ async def auth_telegram_exchange(request: Request):
         raise HTTPException(status_code=400, detail="Укажите ваш @username или Telegram ID")
     row = await db.consume_tg_auth_code(code, identity=identity)
     if not row:
+        auth_limiter.record_failure(ip)
         raise HTTPException(status_code=401, detail="Неверный код или @username / Telegram ID не совпадает")
+    auth_limiter.reset(ip)
     tg_id = int(row["telegram_id"])
     username = str(row.get("username") or "")
     first_name = str(row.get("first_name") or "")
@@ -634,6 +670,10 @@ async def auth_admin_telegram(request: Request):
     """Login to Web Admin UI using @username/ID + 6-digit code from @Renikaibot (requires Owner or Admin rank)."""
     if not db.configured:
         raise HTTPException(status_code=503, detail="Database not configured")
+    ip = _client_ip(request)
+    allowed, retry = auth_limiter.check_allowed(ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Слишком много попыток входа. Подождите {retry} сек.")
     data = await request.json()
     code = str(data.get("code") or "").strip()
     identity = str(data.get("identity") or "").strip()
@@ -641,7 +681,9 @@ async def auth_admin_telegram(request: Request):
         raise HTTPException(status_code=400, detail="Введите ваш @username или Telegram ID")
     row = await db.consume_tg_auth_code(code, identity=identity)
     if not row:
+        auth_limiter.record_failure(ip)
         raise HTTPException(status_code=401, detail="Неверный код или @username / Telegram ID не совпадает")
+    auth_limiter.reset(ip)
     tg_id = int(row["telegram_id"])
     username = str(row.get("username") or "")
     existing = await db.get_user_by_telegram_id(tg_id)
@@ -911,6 +953,12 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
   <div class="tab" onclick="showTab('users',this)">👥 Пользователи и ранги</div>
   <div class="tab" onclick="showTab('chat',this)">💬 Чат с пользователями</div>
 </div>
+<div class="row" style="margin-bottom:14px">
+  <span class="badge">👥 Пользователей: <b id="st_users">0</b></span>
+  <span class="badge">🔑 Ключей: <b id="st_keys">0</b></span>
+  <span class="badge">🤖 Моделей: <b id="st_models">0</b></span>
+  <span class="badge">💬 Сообщений: <b id="st_msgs">0</b></span>
+</div>
 
 <div id="pane-keys" class="pane active">
   <div class="card">
@@ -980,6 +1028,10 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
     <div id="u_out" style="margin-top:10px;color:#7dd3fc;font-family:monospace"></div>
   </div>
   <div class="card">
+    <div class="row" style="margin-bottom:10px;justify-content:space-between">
+      <h2 style="margin:0">Список пользователей</h2>
+      <input id="u_search" oninput="filterUsers()" placeholder="Поиск по @username или ID..." style="width:240px">
+    </div>
     <table><thead><tr><th>Пользователь</th><th>Telegram ID</th><th>Ранг</th><th>Лимит/день</th><th>Статус</th><th>Действие</th></tr></thead><tbody id="u_rows"></tbody></table>
   </div>
 </div>
@@ -1042,16 +1094,24 @@ async function connectAll(){
   if(!r.ok){document.getElementById('status').innerText='❌ Неверный ADMIN_SECRET';return;}
   await enterAdmin(sec,'✅ Вход по ADMIN_SECRET');
 }
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function filterUsers(){
+  const q=(document.getElementById('u_search').value||'').trim().toLowerCase();
+  document.querySelectorAll('#u_rows tr').forEach(tr=>{
+    tr.style.display=!q||tr.innerText.toLowerCase().includes(q)?'':'none';
+  });
+}
 async function loadProviderKeys(){
   const r=await fetch('/admin/provider-keys',{headers:H()}); if(!r.ok)return;
-  const d=await r.json();
-  document.getElementById('pk_rows').innerHTML=(d.provider_keys||[]).map(k=>`<tr>
-    <td><span class="badge">${k.provider}</span></td>
-    <td>${k.label||'-'}</td>
-    <td><code>${k.api_key_masked}</code></td>
-    <td>${k.assigned_telegram_id?('👤 '+k.assigned_telegram_id+' '+k.assigned_username):'🌐 Все (общий пул)'}</td>
+  const d=await r.json(); const list=d.provider_keys||[];
+  const su=document.getElementById('st_keys'); if(su) su.innerText=list.length;
+  document.getElementById('pk_rows').innerHTML=list.map(k=>`<tr>
+    <td><span class="badge">${esc(k.provider)}</span></td>
+    <td>${esc(k.label||'-')}</td>
+    <td><code>${esc(k.api_key_masked)}</code></td>
+    <td>${k.assigned_telegram_id?('👤 '+esc(k.assigned_telegram_id)+' '+esc(k.assigned_username)):'🌐 Все (общий пул)'}</td>
     <td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'Активен':'Выкл'}</span></td>
-    <td><button onclick="togglePK('${k.id}',${!k.is_active})">${k.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delPK('${k.id}')">Удалить</button></td>
+    <td><button onclick="togglePK('${esc(k.id)}',${!k.is_active})">${k.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delPK('${esc(k.id)}')">Удалить</button></td>
   </tr>`).join('');
 }
 async function addProviderKey(){
@@ -1073,14 +1133,15 @@ async function togglePK(id,st){const r=await fetch('/admin/provider-keys/'+id+'/
 async function delPK(id){const r=await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()}); if(!r.ok){notify('❌ Ошибка',true);return;} notify('🗑️ Ключ удалён'); loadProviderKeys();}
 async function loadModels(){
   const r=await fetch('/admin/models',{headers:H()}); if(!r.ok)return;
-  const d=await r.json();
-  document.getElementById('m_rows').innerHTML=(d.models||[]).map(m=>`<tr>
-    <td><b>${m.display_name}</b></td>
-    <td><code>${m.model_id}</code></td>
-    <td><span class="badge">${m.provider}</span></td>
-    <td>${m.assigned_telegram_id?('👤 '+m.assigned_telegram_id):'🌐 Все'}</td>
+  const d=await r.json(); const list=d.models||[];
+  const sm=document.getElementById('st_models'); if(sm) sm.innerText=list.length;
+  document.getElementById('m_rows').innerHTML=list.map(m=>`<tr>
+    <td><b>${esc(m.display_name)}</b></td>
+    <td><code>${esc(m.model_id)}</code></td>
+    <td><span class="badge">${esc(m.provider)}</span></td>
+    <td>${m.assigned_telegram_id?('👤 '+esc(m.assigned_telegram_id)):'🌐 Все'}</td>
     <td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td>
-    <td><button onclick="toggleM('${m.id}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${m.id}')">Удалить</button></td>
+    <td><button onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td>
   </tr>`).join('');
 }
 async function applyPreset(){
@@ -1106,10 +1167,11 @@ async function toggleM(id,st){await fetch('/admin/models/'+id+'/toggle',{method:
 async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()}); notify('🗑️ Модель удалена'); loadModels();}
 async function loadUsers(){
   const r=await fetch('/admin/keys',{headers:H()}); if(!r.ok)return;
-  const d=await r.json();
-  document.getElementById('u_rows').innerHTML=(d.keys||[]).map(k=>`<tr>
-    <td>${k.label||'-'}</td>
-    <td><code>${k.telegram_id||'-'}</code></td>
+  const d=await r.json(); const list=d.keys||[];
+  const su=document.getElementById('st_users'); if(su) su.innerText=list.length;
+  document.getElementById('u_rows').innerHTML=list.map(k=>`<tr>
+    <td>${esc(k.label||'-')}</td>
+    <td><code>${esc(k.telegram_id||'-')}</code></td>
     <td>
       <select onchange="setUserRank('${encodeURIComponent(k.key_prefix)}',this.value)">
         <option value="owner" ${k.rank==='owner'?'selected':''}>👑 Владелец</option>
@@ -1123,9 +1185,10 @@ async function loadUsers(){
     <td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'OK':'OFF'}</span></td>
     <td>
       <button onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button>
-      ${k.telegram_id?`<button onclick="quickChat('${k.telegram_id}')">💬</button>`:''}
+      ${k.telegram_id?`<button onclick="quickChat('${esc(k.telegram_id)}')">💬</button>`:''}
     </td>
   </tr>`).join('');
+  filterUsers();
 }
 let MAINT_ON=false;
 async function loadMaintenance(){
@@ -1150,6 +1213,7 @@ async function loadChat(){
   const d=await r.json();
   const box=document.getElementById('chat_list');
   const msgs=d.messages||[];
+  const sm=document.getElementById('st_msgs'); if(sm) sm.innerText=msgs.length;
   if(!msgs.length){box.innerHTML='<div style="color:var(--mut);font-size:13px">Пока нет сообщений. Когда пользователь напишет боту @Renikaibot, сообщение появится здесь.</div>';return;}
   box.innerHTML=msgs.map(m=>`<div style="padding:10px 12px;border-radius:10px;background:${m.direction==='out'?'rgba(56,189,248,.12)':'rgba(255,255,255,.04)'};border:1px solid var(--border)">
     <div style="font-size:11.5px;color:var(--mut);margin-bottom:4px">

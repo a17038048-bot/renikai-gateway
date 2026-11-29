@@ -172,6 +172,33 @@ MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
 }
 
 
+class AuthRateLimiter:
+    """In-memory brute-force protection for login/admin endpoints."""
+
+    def __init__(self, max_attempts: int = 6, window_sec: float = 300.0):
+        self.max_attempts = max_attempts
+        self.window_sec = window_sec
+        self._failures: Dict[str, Deque[float]] = {}
+
+    def check_allowed(self, ip: str) -> Tuple[bool, int]:
+        now = time.time()
+        q = self._failures.setdefault(ip, deque())
+        while q and (now - q[0]) > self.window_sec:
+            q.popleft()
+        if len(q) >= self.max_attempts:
+            retry_after = int(max(1, self.window_sec - (now - q[0])))
+            return False, retry_after
+        return True, 0
+
+    def record_failure(self, ip: str) -> None:
+        now = time.time()
+        q = self._failures.setdefault(ip, deque())
+        q.append(now)
+
+    def reset(self, ip: str) -> None:
+        self._failures.pop(ip, None)
+
+
 @dataclass
 class ProviderKeyRecord:
     id: str
@@ -623,6 +650,15 @@ class SupabaseRestClient:
             tg_user = str(row.get("username") or "").strip().lstrip("@").lower()
             if ident != tg_id_str and (not tg_user or ident != tg_user):
                 return None
+            exp_raw = str(row.get("expires_at") or "").strip()
+            if exp_raw:
+                try:
+                    from datetime import datetime, timezone
+                    exp_dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
+                    if exp_dt < datetime.now(timezone.utc):
+                        return None
+                except Exception:
+                    pass
             await cli.patch(
                 f"{self.base_url}/rest/v1/tg_auth_codes?code=eq.{clean}",
                 headers=self._headers(),
