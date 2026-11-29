@@ -54,24 +54,195 @@ gh_proxy = GitHubPrivateReleaseProxy(GITHUB_RELEASES_REPO, GITHUB_TOKEN)
 _tg_poller_task: Optional[asyncio.Task] = None
 
 
-async def _tg_send(cli: httpx.AsyncClient, chat_id: int, text: str) -> None:
+def _tg_menu_markup() -> Dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🔑 Код входа (ПК)", "callback_data": "act:login"},
+                {"text": "📊 Статус и лимиты", "callback_data": "act:status"},
+            ],
+            [
+                {"text": "🤖 Модели и ключи", "callback_data": "act:mykey"},
+                {"text": "🔄 Обновления", "callback_data": "act:update"},
+            ],
+            [
+                {"text": "🌐 Сайт и Админка", "callback_data": "act:panel"},
+                {"text": "💬 Поддержка", "callback_data": "act:support"},
+            ],
+        ]
+    }
+
+
+async def _tg_send(
+    cli: httpx.AsyncClient,
+    chat_id: int,
+    text: str,
+    reply_markup: Optional[Dict[str, Any]] = None,
+) -> None:
     if not TELEGRAM_BOT_TOKEN:
         return
+    payload: Dict[str, Any] = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     try:
         await cli.post(
             f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
-            json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+            json=payload,
         )
     except Exception:
         pass
 
 
+async def _tg_handle_action(
+    cli: httpx.AsyncClient,
+    chat_id: int,
+    tg_id: int,
+    username: str,
+    first_name: str,
+    action: str,
+) -> None:
+    menu = _tg_menu_markup()
+    if action in ("start", "menu"):
+        try:
+            existing = await db.get_user_by_telegram_id(int(tg_id))
+            models = await db.resolve_models_for_user(int(tg_id))
+            if existing:
+                await _tg_send(
+                    cli,
+                    chat_id,
+                    f"<b>⚡ RenikAI — Главное меню</b>\n\n"
+                    f"Профиль: <code>@{username or first_name or tg_id}</code>\n"
+                    f"Telegram ID: <code>{tg_id}</code>\n"
+                    f"Доступно моделей: <b>{len(models)}</b>\n\n"
+                    f"Выберите действие кнопками ниже:",
+                    reply_markup=menu,
+                )
+            else:
+                code = await db.create_tg_auth_code(int(tg_id), username, first_name)
+                await _tg_send(
+                    cli,
+                    chat_id,
+                    f"<b>👋 Добро пожаловать в RenikAI!</b>\n\n"
+                    f"Ваш код регистрации: <code>{code}</code>\n"
+                    f"Telegram ID: <code>{tg_id}</code>\n\n"
+                    f"Введите код в программе <b>RenikAI</b> или используйте меню ниже:",
+                    reply_markup=menu,
+                )
+        except Exception as exc:
+            await _tg_send(cli, chat_id, f"❌ Ошибка: {exc}", reply_markup=menu)
+
+    elif action in ("login", "register", "code"):
+        try:
+            code = await db.create_tg_auth_code(int(tg_id), username, first_name)
+            await _tg_send(
+                cli,
+                chat_id,
+                f"<b>🔑 Код для входа в RenikAI:</b> <code>{code}</code>\n"
+                f"Telegram ID: <code>{tg_id}</code>\n\n"
+                f"<i>Введите этот 6-значный код в программе RenikAI.</i>",
+                reply_markup=menu,
+            )
+        except Exception as exc:
+            await _tg_send(cli, chat_id, f"❌ Ошибка генерации кода: {exc}", reply_markup=menu)
+
+    elif action in ("status", "mykey", "provider"):
+        try:
+            existing = await db.get_user_by_telegram_id(int(tg_id))
+            models = await db.resolve_models_for_user(int(tg_id))
+            keys = await db.resolve_provider_keys_for_user(int(tg_id))
+            personal_keys = sum(1 for k in keys if k.assigned_telegram_id == int(tg_id))
+            shared_keys = sum(1 for k in keys if k.assigned_telegram_id is None)
+            used = int((existing or {}).get("tokens_used_day") or 0)
+            limit = int((existing or {}).get("daily_tokens") or 250000)
+            models_preview = "\n".join(
+                f"• <b>{m['name']}</b> (<code>{m['id']}</code>)" for m in models[:10]
+            ) or "<i>Пока нет добавленных моделей. Добавьте их в админке /ui.</i>"
+            await _tg_send(
+                cli,
+                chat_id,
+                f"<b>🤖 Профиль, ключи и модели</b>\n\n"
+                f"ID: <code>{tg_id}</code> (@{username or first_name or 'нет'})\n"
+                f"Токенов сегодня: <b>{used:,} / {limit:,}</b>\n"
+                f"Личных ключей: <b>{personal_keys}</b> · Общий пул: <b>{shared_keys}</b>\n\n"
+                f"<b>Доступные модели ({len(models)}):</b>\n{models_preview}",
+                reply_markup=menu,
+            )
+        except Exception as exc:
+            await _tg_send(cli, chat_id, f"❌ Ошибка загрузки профиля: {exc}", reply_markup=menu)
+
+    elif action == "update":
+        try:
+            rel = await db.latest_release()
+            if rel:
+                await _tg_send(
+                    cli,
+                    chat_id,
+                    f"<b>🔄 Последнее обновление RenikAI</b>\n\n"
+                    f"Версия: <code>v{rel['version']}</code>\n"
+                    f"Файл: <code>{rel['filename']}</code>\n"
+                    f"Описание: {rel.get('notes') or 'Улучшения и исправления'}\n\n"
+                    f"Скачать: https://renikai-gateway.pages.dev",
+                    reply_markup=menu,
+                )
+            else:
+                await _tg_send(
+                    cli,
+                    chat_id,
+                    "<b>🔄 Обновления RenikAI</b>\n\n"
+                    "Последний установщик и релизы:\n"
+                    "🌐 https://renikai-gateway.pages.dev",
+                    reply_markup=menu,
+                )
+        except Exception:
+            await _tg_send(cli, chat_id, "🌐 Сайт загрузок: https://renikai-gateway.pages.dev", reply_markup=menu)
+
+    elif action == "panel":
+        await _tg_send(
+            cli,
+            chat_id,
+            "<b>🌐 Сайт и Панель управления RenikAI</b>\n\n"
+            "• Публичный сайт: https://renikai-gateway.pages.dev\n"
+            "• Web-админка (ключи и модели): https://renikai-gateway.onrender.com/ui\n"
+            "• Статус сервера: https://renikai-gateway.onrender.com/health",
+            reply_markup=menu,
+        )
+
+    elif action == "support":
+        await _tg_send(
+            cli,
+            chat_id,
+            "<b>💬 Поддержка RenikAI</b>\n\n"
+            "• Для входа в программу на новом ПК нажмите <b>🔑 Код входа (ПК)</b> или отправьте /login\n"
+            "• Ваш Telegram ID для выдачи персональных ключей: <code>" + str(tg_id) + "</code>\n"
+            "• Сайт проекта: https://renikai-gateway.pages.dev",
+            reply_markup=menu,
+        )
+
+
 async def _telegram_bot_loop() -> None:
-    """Built-in lightweight Telegram bot poller for user registration and login codes."""
+    """Built-in lightweight Telegram bot poller with interactive menu and commands."""
     if not TELEGRAM_BOT_TOKEN or not db.configured:
         return
     offset = 0
     async with httpx.AsyncClient(timeout=35.0, trust_env=False) as cli:
+        try:
+            await cli.post(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/setMyCommands",
+                json={
+                    "commands": [
+                        {"command": "start", "description": "Главное меню RenikAI"},
+                        {"command": "login", "description": "Получить 6-значный код входа"},
+                        {"command": "mykey", "description": "Мои модели и API-ключи"},
+                        {"command": "status", "description": "Статус профиля и лимиты"},
+                        {"command": "update", "description": "Проверить обновления"},
+                        {"command": "panel", "description": "Сайт и веб-админка"},
+                        {"command": "support", "description": "Помощь и ваш Telegram ID"},
+                    ]
+                },
+            )
+        except Exception:
+            pass
+
         while True:
             try:
                 r = await cli.get(
@@ -84,6 +255,33 @@ async def _telegram_bot_loop() -> None:
                 data = r.json()
                 for upd in data.get("result") or []:
                     offset = max(offset, int(upd.get("update_id", 0)) + 1)
+
+                    cb = upd.get("callback_query")
+                    if cb:
+                        cb_id = cb.get("id")
+                        cb_data = str(cb.get("data") or "")
+                        user = cb.get("from") or {}
+                        msg = cb.get("message") or {}
+                        chat_id = msg.get("chat", {}).get("id")
+                        tg_id = user.get("id")
+                        try:
+                            await cli.post(
+                                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id},
+                            )
+                        except Exception:
+                            pass
+                        if chat_id and tg_id and cb_data.startswith("act:"):
+                            await _tg_handle_action(
+                                cli,
+                                int(chat_id),
+                                int(tg_id),
+                                str(user.get("username") or "").lstrip("@"),
+                                str(user.get("first_name") or ""),
+                                cb_data.split(":", 1)[1],
+                            )
+                        continue
+
                     msg = upd.get("message") or {}
                     text = str(msg.get("text") or "").strip()
                     user = msg.get("from") or {}
@@ -93,62 +291,8 @@ async def _telegram_bot_loop() -> None:
                         continue
                     username = str(user.get("username") or "").lstrip("@")
                     first_name = str(user.get("first_name") or "")
-                    cmd = text.split()[0].lower().split("@")[0]
-
-                    if cmd == "/start":
-                        try:
-                            existing = await db.get_user_by_telegram_id(int(tg_id))
-                            if existing:
-                                models = await db.resolve_models_for_user(int(tg_id))
-                                await _tg_send(
-                                    cli,
-                                    chat_id,
-                                    f"<b>✅ Вы уже зарегистрированы в RenikAI!</b>\n\n"
-                                    f"Профиль: <code>@{username or first_name or tg_id}</code>\n"
-                                    f"Telegram ID: <code>{tg_id}</code>\n"
-                                    f"Доступно моделей: <b>{len(models)}</b>\n\n"
-                                    f"Если нужно войти на новом устройстве, отправьте /login",
-                                )
-                            else:
-                                code = await db.create_tg_auth_code(int(tg_id), username, first_name)
-                                await _tg_send(
-                                    cli,
-                                    chat_id,
-                                    f"<b>👋 Добро пожаловать в RenikAI!</b>\n\n"
-                                    f"Ваш код регистрации: <code>{code}</code>\n"
-                                    f"Ваш Telegram ID: <code>{tg_id}</code>\n\n"
-                                    f"Введите этот код в программе <b>RenikAI</b> — "
-                                    f"доступ, модели и лимиты подключатся автоматически!",
-                                )
-                        except Exception as exc:
-                            await _tg_send(cli, chat_id, f"❌ Ошибка: {exc}")
-                    elif cmd in ("/login", "/register", "/code"):
-                        try:
-                            code = await db.create_tg_auth_code(int(tg_id), username, first_name)
-                            await _tg_send(
-                                cli,
-                                chat_id,
-                                f"<b>🔑 Код для входа в RenikAI:</b> <code>{code}</code>\n"
-                                f"Ваш Telegram ID: <code>{tg_id}</code>",
-                            )
-                        except Exception as exc:
-                            await _tg_send(cli, chat_id, f"❌ Ошибка генерации кода: {exc}")
-                    elif cmd == "/status":
-                        try:
-                            models = await db.resolve_models_for_user(int(tg_id))
-                            keys = await db.resolve_provider_keys_for_user(int(tg_id))
-                            personal_keys = sum(1 for k in keys if k.assigned_telegram_id == int(tg_id))
-                            await _tg_send(
-                                cli,
-                                chat_id,
-                                f"<b>📊 Ваш профиль RenikAI</b>\n"
-                                f"ID: <code>{tg_id}</code> (@{username or 'нет'})\n"
-                                f"Личных API-ключей: <b>{personal_keys}</b>\n"
-                                f"Доступно моделей: <b>{len(models)}</b>\n\n"
-                                f"Для нового кода входа отправьте /login",
-                            )
-                        except Exception:
-                            await _tg_send(cli, chat_id, "ℹ️ Отправьте /login для получения кода входа.")
+                    cmd = text.split()[0].lower().split("@")[0].lstrip("/")
+                    await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, cmd)
             except asyncio.CancelledError:
                 break
             except Exception:
