@@ -99,6 +99,70 @@ class MasterKeyPool:
             self._disabled_until.pop(key, None)
 
 
+PROVIDER_BASE_URLS: Dict[str, str] = {
+    "openrouter": "https://openrouter.ai/api/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "openai": "https://api.openai.com/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+    "custom": "",
+}
+
+MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
+    "openrouter_free": {
+        "title": "OpenRouter Free (Топ бесплатных)",
+        "provider": "openrouter",
+        "models": [
+            {"display_name": "Gemini 2.0 Flash (Free)", "model_id": "google/gemini-2.0-flash-exp:free"},
+            {"display_name": "DeepSeek R1 (Free)", "model_id": "deepseek/deepseek-r1:free"},
+            {"display_name": "DeepSeek V3 (Free)", "model_id": "deepseek/deepseek-chat-v3-0324:free"},
+            {"display_name": "Llama 3.3 70B (Free)", "model_id": "meta-llama/llama-3.3-70b-instruct:free"},
+            {"display_name": "Qwen 2.5 Coder 32B (Free)", "model_id": "qwen/qwen-2.5-coder-32b-instruct:free"},
+        ],
+    },
+    "openrouter_top": {
+        "title": "OpenRouter Pro (Топ платных/премиум)",
+        "provider": "openrouter",
+        "models": [
+            {"display_name": "Claude 3.7 Sonnet", "model_id": "anthropic/claude-3.7-sonnet"},
+            {"display_name": "GPT-4o", "model_id": "openai/gpt-4o"},
+            {"display_name": "Gemini 2.5 Pro", "model_id": "google/gemini-2.5-pro-preview"},
+            {"display_name": "Gemini 2.5 Flash", "model_id": "google/gemini-2.5-flash"},
+            {"display_name": "DeepSeek V3", "model_id": "deepseek/deepseek-chat"},
+        ],
+    },
+    "gemini": {
+        "title": "Google Gemini (Прямой API)",
+        "provider": "gemini",
+        "models": [
+            {"display_name": "Gemini 2.5 Pro", "model_id": "gemini-2.5-pro"},
+            {"display_name": "Gemini 2.5 Flash", "model_id": "gemini-2.5-flash"},
+            {"display_name": "Gemini 2.0 Flash", "model_id": "gemini-2.0-flash"},
+        ],
+    },
+    "openai": {
+        "title": "OpenAI GPT",
+        "provider": "openai",
+        "models": [
+            {"display_name": "GPT-4o", "model_id": "gpt-4o"},
+            {"display_name": "GPT-4o Mini", "model_id": "gpt-4o-mini"},
+            {"display_name": "o3-mini", "model_id": "o3-mini"},
+        ],
+    },
+}
+
+
+@dataclass
+class ProviderKeyRecord:
+    id: str
+    label: str
+    provider: str
+    base_url: str
+    api_key: str
+    assigned_telegram_id: Optional[int] = None
+    assigned_username: str = ""
+    is_active: bool = True
+
+
 @dataclass
 class VirtualKeyRecord:
     key_hash: str
@@ -294,6 +358,240 @@ class SupabaseRestClient:
             r = await cli.get(url, headers=self._headers())
             r.raise_for_status()
             return list(r.json() or [])
+
+    # ── Provider API Keys (Master/Personal Keys managed in Web Admin) ──
+    async def list_provider_keys(self) -> List[Dict[str, Any]]:
+        url = f"{self.base_url}/rest/v1/provider_keys?select=id,label,provider,base_url,api_key,assigned_telegram_id,assigned_username,is_active,requests_count,last_error,created_at&order=created_at.desc"
+        async with self._client() as cli:
+            r = await cli.get(url, headers=self._headers())
+            if r.status_code == 404:
+                return []
+            r.raise_for_status()
+            rows = list(r.json() or [])
+        for row in rows:
+            raw_k = str(row.get("api_key") or "")
+            row["api_key_masked"] = (raw_k[:10] + "..." + raw_k[-4:]) if len(raw_k) > 16 else "***"
+            row.pop("api_key", None)
+        return rows
+
+    async def add_provider_key(
+        self,
+        api_key: str,
+        label: str = "",
+        provider: str = "openrouter",
+        base_url: str = "",
+        assigned_telegram_id: Optional[int] = None,
+        assigned_username: str = "",
+    ) -> Dict[str, Any]:
+        prov = str(provider or "openrouter").strip().lower()
+        resolved_base = str(base_url or PROVIDER_BASE_URLS.get(prov) or PROVIDER_BASE_URLS["openrouter"]).strip().rstrip("/")
+        payload = {
+            "label": str(label or prov)[:80],
+            "provider": prov,
+            "base_url": resolved_base,
+            "api_key": str(api_key).strip(),
+            "assigned_telegram_id": assigned_telegram_id,
+            "assigned_username": str(assigned_username or "").strip().lstrip("@"),
+            "is_active": True,
+        }
+        async with self._client() as cli:
+            r = await cli.post(
+                f"{self.base_url}/rest/v1/provider_keys",
+                headers=self._headers({"Prefer": "return=representation"}),
+                json=payload,
+            )
+            r.raise_for_status()
+            rows = r.json() or []
+        return rows[0] if rows else {}
+
+    async def toggle_provider_key(self, key_id: str, is_active: bool) -> int:
+        async with self._client() as cli:
+            r = await cli.patch(
+                f"{self.base_url}/rest/v1/provider_keys?id=eq.{key_id}",
+                headers=self._headers({"Prefer": "return=representation"}),
+                json={"is_active": bool(is_active)},
+            )
+            r.raise_for_status()
+            return len(r.json() or [])
+
+    async def delete_provider_key(self, key_id: str) -> None:
+        async with self._client() as cli:
+            r = await cli.delete(
+                f"{self.base_url}/rest/v1/provider_keys?id=eq.{key_id}",
+                headers=self._headers(),
+            )
+            r.raise_for_status()
+
+    async def resolve_provider_keys_for_user(self, telegram_id: Optional[int] = None) -> List[ProviderKeyRecord]:
+        """Return active provider keys: personal keys for telegram_id first, then shared pool (assigned_telegram_id IS NULL)."""
+        url = f"{self.base_url}/rest/v1/provider_keys?is_active=eq.true&select=*&order=created_at.asc"
+        try:
+            async with self._client() as cli:
+                r = await cli.get(url, headers=self._headers())
+                if r.status_code >= 400:
+                    return []
+                rows = list(r.json() or [])
+        except Exception:
+            return []
+
+        personal: List[ProviderKeyRecord] = []
+        shared: List[ProviderKeyRecord] = []
+        for row in rows:
+            rec = ProviderKeyRecord(
+                id=str(row["id"]),
+                label=str(row.get("label") or ""),
+                provider=str(row.get("provider") or "openrouter"),
+                base_url=str(row.get("base_url") or PROVIDER_BASE_URLS["openrouter"]).rstrip("/"),
+                api_key=str(row.get("api_key") or "").strip(),
+                assigned_telegram_id=row.get("assigned_telegram_id"),
+                assigned_username=str(row.get("assigned_username") or ""),
+                is_active=bool(row.get("is_active", True)),
+            )
+            if not rec.api_key:
+                continue
+            if telegram_id is not None and rec.assigned_telegram_id == telegram_id:
+                personal.append(rec)
+            elif rec.assigned_telegram_id is None:
+                shared.append(rec)
+        return personal + shared
+
+    # ── Gateway Models & Presets ──
+    async def list_models(self) -> List[Dict[str, Any]]:
+        url = f"{self.base_url}/rest/v1/gateway_models?select=*&order=created_at.desc"
+        try:
+            async with self._client() as cli:
+                r = await cli.get(url, headers=self._headers())
+                if r.status_code == 404:
+                    return []
+                r.raise_for_status()
+                return list(r.json() or [])
+        except Exception:
+            return []
+
+    async def add_model(
+        self,
+        display_name: str,
+        model_id: str,
+        provider: str = "openrouter",
+        assigned_telegram_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        payload = {
+            "display_name": str(display_name or model_id).strip()[:80],
+            "model_id": str(model_id).strip(),
+            "provider": str(provider or "openrouter").strip().lower(),
+            "assigned_telegram_id": assigned_telegram_id,
+            "is_active": True,
+        }
+        async with self._client() as cli:
+            r = await cli.post(
+                f"{self.base_url}/rest/v1/gateway_models",
+                headers=self._headers({"Prefer": "resolution=merge-duplicates,return=representation"}),
+                json=payload,
+            )
+            r.raise_for_status()
+            rows = r.json() or []
+        return rows[0] if rows else {}
+
+    async def apply_model_preset(self, preset_key: str, assigned_telegram_id: Optional[int] = None) -> int:
+        preset = MODEL_PRESETS.get(preset_key)
+        if not preset:
+            raise ValueError(f"Unknown preset: {preset_key}")
+        count = 0
+        prov = preset["provider"]
+        for m in preset["models"]:
+            await self.add_model(
+                display_name=m["display_name"],
+                model_id=m["model_id"],
+                provider=prov,
+                assigned_telegram_id=assigned_telegram_id,
+            )
+            count += 1
+        return count
+
+    async def toggle_model(self, model_uuid: str, is_active: bool) -> int:
+        async with self._client() as cli:
+            r = await cli.patch(
+                f"{self.base_url}/rest/v1/gateway_models?id=eq.{model_uuid}",
+                headers=self._headers({"Prefer": "return=representation"}),
+                json={"is_active": bool(is_active)},
+            )
+            r.raise_for_status()
+            return len(r.json() or [])
+
+    async def delete_model(self, model_uuid: str) -> None:
+        async with self._client() as cli:
+            r = await cli.delete(
+                f"{self.base_url}/rest/v1/gateway_models?id=eq.{model_uuid}",
+                headers=self._headers(),
+            )
+            r.raise_for_status()
+
+    async def resolve_models_for_user(self, telegram_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        all_rows = await self.list_models()
+        result: List[Dict[str, Any]] = []
+        for row in all_rows:
+            if not row.get("is_active", True):
+                continue
+            target_tg = row.get("assigned_telegram_id")
+            if target_tg is None or (telegram_id is not None and target_tg == telegram_id):
+                result.append({
+                    "id": row["model_id"],
+                    "name": row["display_name"],
+                    "provider": row["provider"],
+                    "personal": target_tg is not None,
+                })
+        return result
+
+    # ── Telegram Registration / Login Exchange ──
+    async def create_tg_auth_code(self, telegram_id: int, username: str = "", first_name: str = "") -> str:
+        code = "".join(str(secrets.randbelow(10)) for _ in range(6))
+        payload = {
+            "code": code,
+            "telegram_id": int(telegram_id),
+            "username": str(username or "").lstrip("@"),
+            "first_name": str(first_name or "")[:64],
+            "used": False,
+        }
+        async with self._client() as cli:
+            r = await cli.post(
+                f"{self.base_url}/rest/v1/tg_auth_codes",
+                headers=self._headers({"Prefer": "return=representation"}),
+                json=payload,
+            )
+            r.raise_for_status()
+        return code
+
+    async def consume_tg_auth_code(self, code: str) -> Optional[Dict[str, Any]]:
+        clean = str(code or "").strip()
+        if not clean:
+            return None
+        async with self._client() as cli:
+            r = await cli.get(
+                f"{self.base_url}/rest/v1/tg_auth_codes?code=eq.{clean}&used=eq.false&limit=1",
+                headers=self._headers(),
+            )
+            r.raise_for_status()
+            rows = r.json() or []
+            if not rows:
+                return None
+            row = rows[0]
+            await cli.patch(
+                f"{self.base_url}/rest/v1/tg_auth_codes?code=eq.{clean}",
+                headers=self._headers(),
+                json={"used": True},
+            )
+        return row
+
+    async def get_or_issue_user_token(self, telegram_id: int, username: str = "", first_name: str = "") -> Tuple[str, VirtualKeyRecord]:
+        """Issue a fresh personal access token for a Telegram user (revoking nothing, or creating if missing)."""
+        label = f"@{username}" if username else (first_name or f"tg_{telegram_id}")
+        return await self.create_key(
+            label=label,
+            rpm_limit=30,
+            tpm_limit=60000,
+            daily_tokens=250000,
+            telegram_id=int(telegram_id),
+        )
 
     async def latest_release(self) -> Optional[Dict[str, Any]]:
         url = f"{self.base_url}/rest/v1/app_releases?is_latest=eq.true&order=id.desc&limit=1"
