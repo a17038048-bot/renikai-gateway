@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from core_services import (
     MODEL_PRESETS,
     PROVIDER_BASE_URLS,
+    RANKS_CONFIG,
     GitHubPrivateReleaseProxy,
     MasterKeyPool,
     ProviderKeyRecord,
@@ -33,6 +34,7 @@ from core_services import (
     SupabaseRestClient,
     VirtualKeyRecord,
     constant_time_equals,
+    infer_rank_from_limits,
     sign_release_payload,
 )
 
@@ -46,6 +48,10 @@ GITHUB_RELEASES_REPO = os.environ.get("GITHUB_RELEASES_REPO", "").strip()
 ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "").strip()
 ED25519_PRIVATE_KEY_B64 = os.environ.get("ED25519_PRIVATE_KEY_B64", "").strip()
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+OWNER_TELEGRAM_IDS = {7947264362}
+for _raw_id in os.environ.get("OWNER_TELEGRAM_IDS", "").split(","):
+    if _raw_id.strip().isdigit():
+        OWNER_TELEGRAM_IDS.add(int(_raw_id.strip()))
 
 app = FastAPI(title="RenikAI Cloud Gateway", version="1.1.0", docs_url=None, redoc_url=None)
 limiter = SlidingWindowLimiter(window_sec=60.0)
@@ -543,9 +549,63 @@ async def updates_download(version: str, _key: VirtualKeyRecord = Depends(requir
     )
 
 
+@app.post("/auth/admin/telegram")
+async def auth_admin_telegram(request: Request):
+    """Login to Web Admin UI using a 6-digit code from @Renikaibot (requires Owner or Admin rank)."""
+    if not db.configured:
+        raise HTTPException(status_code=503, detail="Database not configured")
+    data = await request.json()
+    code = str(data.get("code") or "").strip()
+    row = await db.consume_tg_auth_code(code)
+    if not row:
+        raise HTTPException(status_code=401, detail="Неверный или устаревший код из @Renikaibot")
+    tg_id = int(row["telegram_id"])
+    username = str(row.get("username") or "")
+    existing = await db.get_user_by_telegram_id(tg_id)
+    rank = infer_rank_from_limits(
+        int((existing or {}).get("daily_tokens") or 250000),
+        int((existing or {}).get("rpm_limit") or 30),
+        telegram_id=tg_id,
+        owner_ids=OWNER_TELEGRAM_IDS,
+    )
+    if rank not in ("owner", "admin"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Нет прав доступа к админке (ваш ранг: {RANKS_CONFIG[rank]['title']}). Нужен ранг Владелец или Админ.",
+        )
+    return {
+        "ok": True,
+        "admin_secret": ADMIN_SECRET,
+        "telegram_id": tg_id,
+        "username": username,
+        "rank": rank,
+        "rank_title": RANKS_CONFIG[rank]["title"],
+    }
+
+
 @app.get("/admin/keys")
 async def admin_list_keys(_admin: None = Depends(require_admin)):
-    return {"keys": await db.list_keys()}
+    rows = await db.list_keys()
+    for r in rows:
+        rk = infer_rank_from_limits(
+            int(r.get("daily_tokens") or 250000),
+            int(r.get("rpm_limit") or 30),
+            telegram_id=r.get("telegram_id"),
+            owner_ids=OWNER_TELEGRAM_IDS,
+        )
+        r["rank"] = rk
+        r["rank_title"] = RANKS_CONFIG[rk]["title"]
+    return {"keys": rows, "ranks": RANKS_CONFIG}
+
+
+@app.post("/admin/keys/{prefix}/rank")
+async def admin_set_user_rank(prefix: str, request: Request, _admin: None = Depends(require_admin)):
+    data = await request.json()
+    rank = str(data.get("rank") or "user").strip().lower()
+    if rank not in RANKS_CONFIG:
+        raise HTTPException(status_code=400, detail="Unknown rank")
+    row = await db.set_user_rank(prefix, rank)
+    return {"ok": True, "rank": rank, "rank_title": RANKS_CONFIG[rank]["title"], "row": row}
 
 
 @app.post("/admin/keys")
@@ -690,20 +750,34 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 .badge.ok{background:rgba(34,197,94,.16);color:#86efac}
 .badge.off{background:rgba(239,68,68,.16);color:#fca5a5}
 </style></head><body><div class="wrap">
-<div class="card">
+<div class="card" id="loginCard">
   <h1>RenikAI Cloud Control Center</h1>
-  <p style="color:var(--mut);margin:0 0 12px;font-size:13px">Управление API-ключами, шаблонами моделей и доступом пользователей Telegram</p>
+  <p style="color:var(--mut);margin:0 0 14px;font-size:13px">Вход в панель управления (только для Владельца и Админов через <b>@Renikaibot</b> или по секретному ключу)</p>
+  <div class="row" style="margin-bottom:10px">
+    <a href="https://t.me/Renikaibot" target="_blank" style="text-decoration:none"><button type="button">🤖 Открыть @Renikaibot (/login)</button></a>
+    <input id="tgCode" placeholder="6-значный код из @Renikaibot" style="width:220px" maxlength="12">
+    <button onclick="loginViaTelegram()">Войти через Telegram</button>
+  </div>
   <div class="row">
-    <input id="adm" type="password" placeholder="ADMIN_SECRET" style="width:260px">
-    <button onclick="connectAll()">Подключиться</button>
+    <input id="adm" type="password" placeholder="Или ADMIN_SECRET" style="width:220px">
+    <button onclick="connectAll()">Войти по секрету</button>
     <span id="status" style="font-size:12.5px;color:#7dd3fc"></span>
+  </div>
+</div>
+
+<div id="adminBody" style="display:none">
+<div class="card" style="padding:12px 18px;display:flex;justify-content:space-between;align-items:center">
+  <span id="authInfo" style="font-size:13px;color:#86efac;font-weight:600">✅ Авторизован</span>
+  <div style="display:flex;gap:10px;align-items:center">
+    <span id="toast" style="font-size:12.5px;color:#7dd3fc"></span>
+    <button class="danger" onclick="logoutAdmin()">Выйти</button>
   </div>
 </div>
 
 <div class="tabs">
   <div class="tab active" onclick="showTab('keys',this)">API-ключи провайдеров</div>
   <div class="tab" onclick="showTab('models',this)">Модели и шаблоны</div>
-  <div class="tab" onclick="showTab('users',this)">Пользователи Telegram</div>
+  <div class="tab" onclick="showTab('users',this)">Пользователи и ранги</div>
 </div>
 
 <div id="pane-keys" class="pane active">
@@ -774,24 +848,50 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
     <div id="u_out" style="margin-top:10px;color:#7dd3fc;font-family:monospace"></div>
   </div>
   <div class="card">
-    <table><thead><tr><th>Пользователь</th><th>Telegram ID</th><th>Токен</th><th>День (ток.)</th><th>Статус</th><th>Действие</th></tr></thead><tbody id="u_rows"></tbody></table>
+    <table><thead><tr><th>Пользователь</th><th>Telegram ID</th><th>Ранг</th><th>Лимит/день</th><th>Статус</th><th>Действие</th></tr></thead><tbody id="u_rows"></tbody></table>
   </div>
 </div>
 
+</div><!-- /adminBody -->
 </div><script>
 const URLS={openrouter:'https://openrouter.ai/api/v1',gemini:'https://generativelanguage.googleapis.com/v1beta/openai',openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com/v1',custom:''};
-const H=()=>({'X-Admin-Secret':document.getElementById('adm').value,'Content-Type':'application/json'});
+let ADMIN_TOK=sessionStorage.getItem('renik_admin_tok')||'';
+const H=()=>({'X-Admin-Secret':ADMIN_TOK||document.getElementById('adm').value,'Content-Type':'application/json'});
+function notify(msg,err=false){
+  const el=document.getElementById('toast');
+  if(el){el.style.color=err?'#fca5a5':'#86efac';el.innerText=msg;}
+}
 function onProvChange(){document.getElementById('pk_url').value=URLS[document.getElementById('pk_prov').value]||'';}
 function showTab(id,el){
   document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.getElementById('pane-'+id).classList.add('active'); el.classList.add('active');
 }
-async function connectAll(){
-  const r=await fetch('/admin/keys',{headers:H()});
-  if(!r.ok){document.getElementById('status').innerText='❌ Неверный ADMIN_SECRET';return;}
-  document.getElementById('status').innerText='✅ Подключено';
+async function enterAdmin(secret,info){
+  ADMIN_TOK=secret; sessionStorage.setItem('renik_admin_tok',secret);
+  document.getElementById('loginCard').style.display='none';
+  document.getElementById('adminBody').style.display='block';
+  document.getElementById('authInfo').innerText=info||'✅ Авторизован';
   await Promise.all([loadProviderKeys(),loadModels(),loadUsers()]);
+}
+function logoutAdmin(){
+  ADMIN_TOK=''; sessionStorage.removeItem('renik_admin_tok');
+  document.getElementById('adminBody').style.display='none';
+  document.getElementById('loginCard').style.display='block';
+}
+async function loginViaTelegram(){
+  const code=document.getElementById('tgCode').value.trim();
+  if(!code){document.getElementById('status').innerText='❌ Введите 6-значный код из @Renikaibot';return;}
+  const r=await fetch('/auth/admin/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){document.getElementById('status').innerText='❌ '+(d.detail||'Ошибка входа');return;}
+  await enterAdmin(d.admin_secret,'✅ '+d.rank_title+': @'+(d.username||d.telegram_id));
+}
+async function connectAll(){
+  const sec=document.getElementById('adm').value.trim();
+  const r=await fetch('/admin/keys',{headers:{'X-Admin-Secret':sec,'Content-Type':'application/json'}});
+  if(!r.ok){document.getElementById('status').innerText='❌ Неверный ADMIN_SECRET';return;}
+  await enterAdmin(sec,'✅ Вход по ADMIN_SECRET');
 }
 async function loadProviderKeys(){
   const r=await fetch('/admin/provider-keys',{headers:H()}); if(!r.ok)return;
@@ -806,18 +906,22 @@ async function loadProviderKeys(){
   </tr>`).join('');
 }
 async function addProviderKey(){
-  await fetch('/admin/provider-keys',{method:'POST',headers:H(),body:JSON.stringify({
+  const keyVal=document.getElementById('pk_key').value.trim();
+  if(!keyVal){notify('❌ Введите API-ключ провайдера!',true);return;}
+  const r=await fetch('/admin/provider-keys',{method:'POST',headers:H(),body:JSON.stringify({
     provider:document.getElementById('pk_prov').value,
     base_url:document.getElementById('pk_url').value,
     label:document.getElementById('pk_lbl').value,
-    api_key:document.getElementById('pk_key').value,
+    api_key:keyVal,
     assigned_telegram_id:document.getElementById('pk_tg').value,
     assigned_username:document.getElementById('pk_user').value
   })});
-  document.getElementById('pk_key').value=''; loadProviderKeys();
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
+  document.getElementById('pk_key').value=''; notify('✅ API-ключ добавлен!'); loadProviderKeys();
 }
-async function togglePK(id,st){await fetch('/admin/provider-keys/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadProviderKeys();}
-async function delPK(id){await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()});loadProviderKeys();}
+async function togglePK(id,st){const r=await fetch('/admin/provider-keys/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})}); if(!r.ok){notify('❌ Ошибка',true);return;} loadProviderKeys();}
+async function delPK(id){const r=await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()}); if(!r.ok){notify('❌ Ошибка',true);return;} notify('🗑️ Ключ удалён'); loadProviderKeys();}
 async function loadModels(){
   const r=await fetch('/admin/models',{headers:H()}); if(!r.ok)return;
   const d=await r.json();
@@ -831,37 +935,57 @@ async function loadModels(){
   </tr>`).join('');
 }
 async function applyPreset(){
-  await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_telegram_id:document.getElementById('pr_tg').value})});
-  loadModels();
+  const r=await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_telegram_id:document.getElementById('pr_tg').value})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
+  notify('⚡ Добавлено моделей по шаблону: '+(d.added||0)); loadModels();
 }
 async function addModel(){
-  await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify({
+  const mid=document.getElementById('m_id').value.trim();
+  if(!mid){notify('❌ Введите ID модели!',true);return;}
+  const r=await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify({
     display_name:document.getElementById('m_name').value,
-    model_id:document.getElementById('m_id').value,
+    model_id:mid,
     provider:document.getElementById('m_prov').value,
     assigned_telegram_id:document.getElementById('m_tg').value
   })});
-  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; loadModels();
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
+  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; notify('✅ Модель добавлена!'); loadModels();
 }
 async function toggleM(id,st){await fetch('/admin/models/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadModels();}
-async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()});loadModels();}
+async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()}); notify('🗑️ Модель удалена'); loadModels();}
 async function loadUsers(){
   const r=await fetch('/admin/keys',{headers:H()}); if(!r.ok)return;
   const d=await r.json();
   document.getElementById('u_rows').innerHTML=(d.keys||[]).map(k=>`<tr>
     <td>${k.label||'-'}</td>
     <td><code>${k.telegram_id||'-'}</code></td>
-    <td><code>${k.key_prefix}</code></td>
-    <td>${k.tokens_used_day}/${k.daily_tokens}</td>
+    <td>
+      <select onchange="setUserRank('${encodeURIComponent(k.key_prefix)}',this.value)">
+        <option value="owner" ${k.rank==='owner'?'selected':''}>👑 Владелец</option>
+        <option value="admin" ${k.rank==='admin'?'selected':''}>🛡️ Админ</option>
+        <option value="premium" ${k.rank==='premium'?'selected':''}>💎 Премиум</option>
+        <option value="user" ${k.rank==='user'?'selected':''}>👤 Пользователь</option>
+      </select>
+    </td>
+    <td>${k.daily_tokens===0?'Безлимит':(k.tokens_used_day+'/'+k.daily_tokens)}</td>
     <td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'OK':'OFF'}</span></td>
-    <td><button onclick="toggleUser('${k.key_prefix}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button></td>
+    <td><button onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button></td>
   </tr>`).join('');
+}
+async function setUserRank(prefixEnc,rank){
+  const r=await fetch('/admin/keys/'+prefixEnc+'/rank',{method:'POST',headers:H(),body:JSON.stringify({rank})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('❌ Ошибка смены ранга: '+(d.detail||r.status),true);return;}
+  notify('✅ Ранг обновлён: '+d.rank_title); loadUsers();
 }
 async function newUserKey(){
   const tg=document.getElementById('u_tg').value.trim();
   const r=await fetch('/admin/keys',{method:'POST',headers:H(),body:JSON.stringify({label:document.getElementById('u_lbl').value||'user',telegram_id:tg?parseInt(tg):null,daily_tokens:parseInt(document.getElementById('u_lim').value)||250000})});
   const d=await r.json(); document.getElementById('u_out').innerText='Токен доступа: '+(d.virtual_key||JSON.stringify(d)); loadUsers();
 }
-async function toggleUser(p,st){await fetch('/admin/keys/'+encodeURIComponent(p)+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadUsers();}
+async function toggleUser(pEnc,st){await fetch('/admin/keys/'+pEnc+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadUsers();}
+if(ADMIN_TOK){enterAdmin(ADMIN_TOK,'✅ Сессия восстановлена');}
 </script></body></html>"""
     )

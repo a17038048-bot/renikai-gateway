@@ -99,6 +99,24 @@ class MasterKeyPool:
             self._disabled_until.pop(key, None)
 
 
+RANKS_CONFIG: Dict[str, Dict[str, Any]] = {
+    "owner": {"title": "Владелец", "daily_tokens": 0, "rpm_limit": 120, "tpm_limit": 240000},
+    "admin": {"title": "Админ", "daily_tokens": 0, "rpm_limit": 90, "tpm_limit": 180000},
+    "premium": {"title": "Премиум", "daily_tokens": 1000000, "rpm_limit": 60, "tpm_limit": 120000},
+    "user": {"title": "Пользователь", "daily_tokens": 250000, "rpm_limit": 30, "tpm_limit": 60000},
+}
+
+
+def infer_rank_from_limits(daily_tokens: int, rpm_limit: int, telegram_id: Optional[int] = None, owner_ids: Optional[set] = None) -> str:
+    if telegram_id is not None and owner_ids and int(telegram_id) in owner_ids:
+        return "owner"
+    if int(daily_tokens or 0) == 0:
+        return "owner" if int(rpm_limit or 0) >= 120 else "admin"
+    if int(daily_tokens or 0) >= 900000:
+        return "premium"
+    return "user"
+
+
 PROVIDER_BASE_URLS: Dict[str, str] = {
     "openrouter": "https://openrouter.ai/api/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -322,6 +340,26 @@ class SupabaseRestClient:
             r.raise_for_status()
             rows = r.json()
         return len(rows or [])
+
+    async def set_user_rank(self, key_prefix_or_hash: str, rank: str) -> Dict[str, Any]:
+        spec = RANKS_CONFIG.get(str(rank or "user").lower(), RANKS_CONFIG["user"])
+        col = "key_hash" if len(key_prefix_or_hash) == 64 else "key_prefix"
+        val = key_prefix_or_hash.strip()
+        url = f"{self.base_url}/rest/v1/virtual_keys?{col}=eq.{val}"
+        payload = {
+            "daily_tokens": int(spec["daily_tokens"]),
+            "rpm_limit": int(spec["rpm_limit"]),
+            "tpm_limit": int(spec["tpm_limit"]),
+        }
+        async with self._client() as cli:
+            r = await cli.patch(
+                url,
+                headers=self._headers({"Prefer": "return=representation"}),
+                json=payload,
+            )
+            r.raise_for_status()
+            rows = r.json() or []
+        return rows[0] if rows else {}
 
     async def record_usage(
         self,
