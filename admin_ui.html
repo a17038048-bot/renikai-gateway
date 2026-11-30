@@ -1,0 +1,283 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RenikAI Control Center</title>
+<style>
+:root{--bg:#010103;--panel:rgba(10,14,24,.9);--card:rgba(13,18,30,.78);--border:rgba(255,255,255,.08);--neon:#00f0ff;--acc:#38bdf8;--txt:#eaf2ff;--mut:#7c8ea8;--ok:#34d399;--warn:#fbbf24;--err:#f87171}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,'Segoe UI',system-ui,sans-serif;background:radial-gradient(ellipse at 18% 0%,rgba(0,240,255,.09),transparent 46%),radial-gradient(ellipse at 85% 10%,rgba(56,189,248,.07),transparent 42%),var(--bg);color:var(--txt);min-height:100vh}
+.login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.login-card{width:100%;max-width:480px;background:var(--panel);backdrop-filter:blur(22px);border:1px solid rgba(0,240,255,.22);border-radius:20px;padding:28px;box-shadow:0 24px 80px rgba(0,0,0,.7),0 0 40px rgba(0,240,255,.06)}
+.shell{display:none;min-height:100vh;grid-template-columns:250px 1fr}
+.shell.active{display:grid}
+.side{background:rgba(7,10,18,.94);border-right:1px solid var(--border);padding:20px 14px;display:flex;flex-direction:column;gap:6px}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 10px 16px;border-bottom:1px solid var(--border);margin-bottom:8px}
+.orb{width:28px;height:28px;border-radius:9px;background:radial-gradient(circle at 35% 35%,#7ff9ff,#00b7ff 60%,#0b2a4a);box-shadow:0 0 18px rgba(0,240,255,.45)}
+.brand-txt{font-weight:800;font-size:15px;letter-spacing:.3px}.brand-sub{font-size:11px;color:var(--mut)}
+.nav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;color:var(--mut);font-size:13px;font-weight:600;cursor:pointer;border:1px solid transparent;transition:.16s}
+.nav:hover{background:rgba(255,255,255,.04);color:var(--txt)}
+.nav.active{background:rgba(0,240,255,.11);border-color:rgba(0,240,255,.32);color:#e6fbff}
+.side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+.main{padding:22px 26px;overflow-y:auto;max-width:1280px;width:100%}
+.topbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;padding:12px 16px;background:var(--card);border:1px solid var(--border);border-radius:14px;backdrop-filter:blur(16px)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
+.stat .k{font-size:11.5px;color:var(--mut);margin-bottom:6px}.stat .v{font-size:22px;font-weight:800;color:#f8fafc}
+.card{background:var(--card);backdrop-filter:blur(16px);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:16px}
+h1{font-size:20px;margin:0 0 6px}h2{font-size:14.5px;margin:0 0 12px;color:#dbeafe;letter-spacing:.2px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input,select,textarea,button{background:rgba(9,13,22,.96);color:var(--txt);border:1px solid rgba(255,255,255,.11);border-radius:10px;padding:9px 12px;font-size:13px;outline:none;font-family:inherit}
+input:focus,select:focus,textarea:focus{border-color:var(--neon);box-shadow:0 0 0 2px rgba(0,240,255,.12)}
+button{background:rgba(0,240,255,.13);border-color:rgba(0,240,255,.4);cursor:pointer;font-weight:600;transition:.15s}
+button:hover{background:rgba(0,240,255,.24);transform:translateY(-1px)}
+button.ghost{background:rgba(255,255,255,.04);border-color:var(--border);color:var(--txt)}
+button.danger{background:rgba(248,113,113,.13);border-color:rgba(248,113,113,.38);color:#fecaca}
+.pane{display:none}.pane.active{display:block}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{color:var(--mut);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.055)}
+.badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(56,189,248,.14);color:#7dd3fc}
+.badge.ok{background:rgba(52,211,153,.16);color:#6ee7b7}.badge.off{background:rgba(248,113,113,.16);color:#fca5a5}
+@media(max-width:820px){.shell.active{grid-template-columns:1fr}.side{flex-direction:row;overflow-x:auto}}
+</style></head><body>
+
+<div class="login-wrap" id="loginCard">
+  <div class="login-card">
+    <div class="row" style="margin-bottom:14px"><div class="orb"></div><div><h1>RenikAI Control Center</h1><div class="brand-sub">Вход только для Владельца и Админов</div></div></div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
+      <a href="https://t.me/Renikaibot" target="_blank" style="text-decoration:none"><button type="button" style="width:100%">🤖 Открыть @Renikaibot (/login)</button></a>
+      <input id="tgIdentity" placeholder="Ваш @username или Telegram ID">
+      <input id="tgCode" placeholder="6-значный код из @Renikaibot" maxlength="12">
+      <button onclick="loginViaTelegram()">Войти через Telegram</button>
+    </div>
+    <div style="border-top:1px solid var(--border);padding-top:12px" class="row">
+      <input id="adm" type="password" placeholder="Резервный ADMIN_SECRET" style="flex:1">
+      <button class="ghost" onclick="connectAll()">Войти</button>
+    </div>
+    <div id="status" style="margin-top:10px;font-size:12.5px;color:#7dd3fc"></div>
+  </div>
+</div>
+
+<div class="shell" id="adminBody">
+  <aside class="side">
+    <div class="brand"><div class="orb"></div><div><div class="brand-txt">RenikAI Cloud</div><div class="brand-sub" id="authInfo">Администратор</div></div></div>
+    <div class="nav active" onclick="showTab('dash',this)">📊 Обзор и логи</div>
+    <div class="nav" onclick="showTab('keys',this)">🔑 API-ключи</div>
+    <div class="nav" onclick="showTab('models',this)">🤖 Модели и шаблоны</div>
+    <div class="nav" onclick="showTab('users',this)">👥 Пользователи и ранги</div>
+    <div class="nav" onclick="showTab('releases',this)">🚀 Автообновления</div>
+    <div class="nav" onclick="showTab('chat',this)">💬 Чат и Рассылка</div>
+    <div class="side-foot">
+      <button id="maintBtn" onclick="toggleMaintenance()" style="width:100%">🔧 Техработы: Выкл</button>
+      <button class="danger" onclick="logoutAdmin()" style="width:100%">Выйти</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div style="font-size:13px;color:var(--mut)">Шлюз: <code style="color:#7ff9ff">renikai-gateway.onrender.com</code> · Бот: <b>@Renikaibot</b></div>
+      <div class="row">
+        <span id="toast" style="font-size:12.5px;font-weight:600"></span>
+        <button class="ghost" onclick="refreshAll()">🔄 Обновить всё</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">👥 Пользователей</div><div class="v" id="st_users">0</div></div>
+      <div class="stat"><div class="k">🔑 API-ключей</div><div class="v" id="st_keys">0</div></div>
+      <div class="stat"><div class="k">🤖 Моделей</div><div class="v" id="st_models">0</div></div>
+      <div class="stat"><div class="k">💬 Сообщений</div><div class="v" id="st_msgs">0</div></div>
+    </div>
+
+    <div id="pane-dash" class="pane active">
+      <div class="card">
+        <h2>🔧 Режим технических работ</h2>
+        <div class="row">
+          <input id="maintMsg" placeholder="Сообщение при техработах..." style="flex:1;min-width:260px" value="🔧 Ведутся технические работы. Попробуйте чуть позже.">
+          <button onclick="saveMaintMsg()">Сохранить текст</button>
+        </div>
+        <p style="color:var(--mut);font-size:12px;margin:8px 0 0">Во время техработ бот и API работают только для <b>👑 Владельца</b>, <b>🛡️ Админа</b> и <b>🧪 Тестера</b>.</p>
+      </div>
+      <div class="card">
+        <h2>📈 Последние запросы к ИИ (Usage Logs)</h2>
+        <table><thead><tr><th>Ключ</th><th>Модель</th><th>Токены (In/Out)</th><th>Всего</th><th>Статус</th></tr></thead><tbody id="log_rows"></tbody></table>
+      </div>
+    </div>
+
+    <div id="pane-keys" class="pane">
+      <div class="card">
+        <h2>Добавить API-ключ (общий пул или лично пользователю)</h2>
+        <div class="row">
+          <select id="pk_prov" onchange="onProvChange()">
+            <option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">Свой URL</option>
+          </select>
+          <input id="pk_url" value="https://openrouter.ai/api/v1" placeholder="Base URL" style="width:230px">
+          <input id="pk_lbl" placeholder="Метка (напр. OR #1)" style="width:150px">
+          <input id="pk_key" placeholder="API ключ (sk-or-... / AIza...)" style="width:250px">
+          <input id="pk_tg" placeholder="Telegram ID (пусто = всем)" style="width:180px">
+          <input id="pk_user" placeholder="@username" style="width:130px">
+          <button onclick="addProviderKey()">+ Добавить ключ</button>
+        </div>
+      </div>
+      <div class="card"><table><thead><tr><th>Провайдер</th><th>Метка</th><th>Ключ</th><th>Кому выдан</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="pk_rows"></tbody></table></div>
+    </div>
+
+    <div id="pane-models" class="pane">
+      <div class="card">
+        <h2>⚡ Шаблоны моделей в 1 клик</h2>
+        <div class="row" style="margin-bottom:14px">
+          <select id="pr_name">
+            <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option><option value="openrouter_top">OpenRouter Pro (Топ платных)</option><option value="gemini">Google Gemini (Прямой API)</option><option value="openai">OpenAI GPT</option>
+          </select>
+          <input id="pr_tg" placeholder="Telegram ID (пусто = всем)" style="width:200px">
+          <button onclick="applyPreset()">⚡ Применить шаблон</button>
+        </div>
+        <h2>➕ Добавить свою модель</h2>
+        <div class="row">
+          <input id="m_name" placeholder="Название (напр. Claude 3.7)" style="width:200px">
+          <input id="m_id" placeholder="ID модели (anthropic/claude-3.7-sonnet)" style="width:280px">
+          <select id="m_prov"><option value="openrouter">openrouter</option><option value="gemini">gemini</option><option value="openai">openai</option><option value="deepseek">deepseek</option></select>
+          <input id="m_tg" placeholder="Telegram ID (пусто = всем)" style="width:190px">
+          <button onclick="addModel()">+ Добавить</button>
+        </div>
+      </div>
+      <div class="card"><table><thead><tr><th>Название</th><th>ID модели</th><th>Провайдер</th><th>Доступ</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="m_rows"></tbody></table></div>
+    </div>
+
+    <div id="pane-users" class="pane">
+      <div class="card">
+        <h2>➕ Выдать доступ вручную</h2>
+        <div class="row">
+          <input id="u_lbl" placeholder="Имя / @username"><input id="u_tg" placeholder="Telegram ID"><input id="u_lim" type="number" value="250000" style="width:130px">
+          <button onclick="newUserKey()">+ Выдать</button>
+        </div>
+        <div id="u_out" style="margin-top:8px;color:#7ff9ff;font-family:monospace"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:10px;justify-content:space-between"><h2 style="margin:0">Список пользователей</h2><input id="u_search" oninput="filterUsers()" placeholder="Поиск по @username или ID..." style="width:240px"></div>
+        <table><thead><tr><th>Пользователь</th><th>Telegram ID</th><th>Ранг</th><th>Лимит/день</th><th>Статус</th><th>Действие</th></tr></thead><tbody id="u_rows"></tbody></table>
+      </div>
+    </div>
+
+    <div id="pane-releases" class="pane">
+      <div class="card">
+        <h2>🚀 Опубликовать обновление (Ed25519 подпись ставится автоматически)</h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="rel_ver" placeholder="Версия (напр. 0.8.1)" style="width:140px">
+          <input id="rel_tag" placeholder="GitHub Tag (напр. v0.8.1)" style="width:170px">
+          <input id="rel_file" placeholder="Файл (RenikAI_0.8.1.zip)" style="width:210px">
+          <input id="rel_sha" placeholder="SHA-256 (64 hex)" style="flex:1;min-width:220px">
+        </div>
+        <div class="row">
+          <input id="rel_notes" placeholder="Описание изменений (Release notes)" style="flex:1">
+          <label style="font-size:12.5px;display:flex;align-items:center;gap:6px"><input type="checkbox" id="rel_mand"> Обязательное</label>
+          <button onclick="publishRelease()">🚀 Опубликовать релиз</button>
+        </div>
+      </div>
+      <div class="card"><table><thead><tr><th>Версия</th><th>Тег</th><th>Файл</th><th>SHA-256</th><th>Latest</th></tr></thead><tbody id="rel_rows"></tbody></table></div>
+    </div>
+
+    <div id="pane-chat" class="pane">
+      <div class="card">
+        <h2>📢 Массовая рассылка всем пользователям в Telegram</h2>
+        <div class="row"><input id="bc_txt" placeholder="Текст объявления для всех пользователей @Renikaibot..." style="flex:1"><button onclick="sendBroadcast()">📢 Отправить всем</button></div>
+      </div>
+      <div class="card">
+        <h2>💬 Написать лично пользователю</h2>
+        <div class="row"><input id="c_tg" placeholder="Telegram ID" style="width:180px"><input id="c_txt" placeholder="Текст ответа..." style="flex:1"><button onclick="sendChatMsg()">📨 Отправить</button><button class="ghost" onclick="loadChat()">🔄</button></div>
+      </div>
+      <div class="card"><h2>История сообщений</h2><div id="chat_list" style="display:flex;flex-direction:column;gap:8px;max-height:380px;overflow-y:auto"></div></div>
+    </div>
+  </main>
+</div>
+
+<script>
+const URLS={openrouter:'https://openrouter.ai/api/v1',gemini:'https://generativelanguage.googleapis.com/v1beta/openai',openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com/v1',custom:''};
+let ADMIN_TOK=sessionStorage.getItem('renik_admin_tok')||''; let MAINT_ON=false;
+const H=()=>({'X-Admin-Secret':ADMIN_TOK||document.getElementById('adm').value,'Content-Type':'application/json'});
+const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function notify(msg,err=false){const el=document.getElementById('toast');if(el){el.style.color=err?'#fca5a5':'#6ee7b7';el.innerText=msg;}}
+function onProvChange(){document.getElementById('pk_url').value=URLS[document.getElementById('pk_prov').value]||'';}
+function showTab(id,el){
+  document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
+  document.getElementById('pane-'+id).classList.add('active'); if(el)el.classList.add('active');
+}
+async function refreshAll(){await Promise.all([loadProviderKeys(),loadModels(),loadUsers(),loadMaintenance(),loadChat(),loadLogs(),loadReleases()]);}
+async function enterAdmin(secret,info){
+  ADMIN_TOK=secret; sessionStorage.setItem('renik_admin_tok',secret);
+  document.getElementById('loginCard').style.display='none';
+  document.getElementById('adminBody').classList.add('active');
+  document.getElementById('authInfo').innerText=info||'Администратор';
+  await refreshAll();
+}
+function logoutAdmin(){ADMIN_TOK='';sessionStorage.removeItem('renik_admin_tok');document.getElementById('adminBody').classList.remove('active');document.getElementById('loginCard').style.display='flex';}
+async function loginViaTelegram(){
+  const identity=document.getElementById('tgIdentity').value.trim(), code=document.getElementById('tgCode').value.trim();
+  if(!identity||!code){document.getElementById('status').innerText='❌ Введите @username (или ID) и код';return;}
+  const r=await fetch('/auth/admin/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity,code})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){document.getElementById('status').innerText='❌ '+(d.detail||'Ошибка входа');return;}
+  await enterAdmin(d.admin_secret,d.rank_title+': @'+(d.username||d.telegram_id));
+}
+async function connectAll(){
+  const sec=document.getElementById('adm').value.trim();
+  const r=await fetch('/admin/keys',{headers:{'X-Admin-Secret':sec,'Content-Type':'application/json'}});
+  if(!r.ok){document.getElementById('status').innerText='❌ Неверный ADMIN_SECRET';return;}
+  await enterAdmin(sec,'Вход по секрету');
+}
+async function loadProviderKeys(){
+  const r=await fetch('/admin/provider-keys',{headers:H()}); if(!r.ok)return;
+  const list=(await r.json()).provider_keys||[]; document.getElementById('st_keys').innerText=list.length;
+  document.getElementById('pk_rows').innerHTML=list.map(k=>`<tr><td><span class="badge">${esc(k.provider)}</span></td><td>${esc(k.label||'-')}</td><td><code>${esc(k.api_key_masked)}</code></td><td>${k.assigned_telegram_id?('👤 '+esc(k.assigned_telegram_id)+' '+esc(k.assigned_username)):'🌐 Все'}</td><td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'Активен':'Выкл'}</span></td><td><button class="ghost" onclick="togglePK('${esc(k.id)}',${!k.is_active})">${k.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delPK('${esc(k.id)}')">Удалить</button></td></tr>`).join('');
+}
+async function addProviderKey(){
+  const kv=document.getElementById('pk_key').value.trim(); if(!kv){notify('❌ Введите API ключ!',true);return;}
+  const r=await fetch('/admin/provider-keys',{method:'POST',headers:H(),body:JSON.stringify({provider:document.getElementById('pk_prov').value,base_url:document.getElementById('pk_url').value,label:document.getElementById('pk_lbl').value,api_key:kv,assigned_telegram_id:document.getElementById('pk_tg').value,assigned_username:document.getElementById('pk_user').value})});
+  const d=await r.json().catch(()=>({})); if(!r.ok){notify('❌ '+(d.detail||r.status),true);return;}
+  document.getElementById('pk_key').value=''; notify('✅ API-ключ добавлен!'); loadProviderKeys();
+}
+async function togglePK(id,st){await fetch('/admin/provider-keys/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadProviderKeys();}
+async function delPK(id){await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()});notify('🗑️ Удалён');loadProviderKeys();}
+async function loadModels(){
+  const r=await fetch('/admin/models',{headers:H()}); if(!r.ok)return;
+  const list=(await r.json()).models||[]; document.getElementById('st_models').innerText=list.length;
+  document.getElementById('m_rows').innerHTML=list.map(m=>`<tr><td><b>${esc(m.display_name)}</b></td><td><code>${esc(m.model_id)}</code></td><td><span class="badge">${esc(m.provider)}</span></td><td>${m.assigned_telegram_id?('👤 '+esc(m.assigned_telegram_id)):'🌐 Все'}</td><td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td><td><button class="ghost" onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td></tr>`).join('');
+}
+async function applyPreset(){
+  const r=await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_telegram_id:document.getElementById('pr_tg').value})});
+  const d=await r.json().catch(()=>({})); if(!r.ok){notify('❌ '+(d.detail||r.status),true);return;}
+  notify('⚡ Добавлено моделей: '+(d.added||0)); loadModels();
+}
+async function addModel(){
+  const mid=document.getElementById('m_id').value.trim(); if(!mid){notify('❌ Введите ID модели!',true);return;}
+  const r=await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify({display_name:document.getElementById('m_name').value,model_id:mid,provider:document.getElementById('m_prov').value,assigned_telegram_id:document.getElementById('m_tg').value})});
+  if(!r.ok){notify('❌ Ошибка добавления',true);return;}
+  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; notify('✅ Модель добавлена!'); loadModels();
+}
+async function toggleM(id,st){await fetch('/admin/models/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadModels();}
+async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()});notify('🗑️ Удалена');loadModels();}
+function filterUsers(){const q=(document.getElementById('u_search').value||'').trim().toLowerCase();document.querySelectorAll('#u_rows tr').forEach(tr=>{tr.style.display=!q||tr.innerText.toLowerCase().includes(q)?'':'none';});}
+async function loadUsers(){
+  const r=await fetch('/admin/keys',{headers:H()}); if(!r.ok)return;
+  const list=(await r.json()).keys||[]; document.getElementById('st_users').innerText=list.length;
+  document.getElementById('u_rows').innerHTML=list.map(k=>`<tr><td>${esc(k.label||'-')}</td><td><code>${esc(k.telegram_id||'-')}</code></td><td><select onchange="setUserRank('${encodeURIComponent(k.key_prefix)}',this.value)"><option value="owner" ${k.rank==='owner'?'selected':''}>👑 Владелец</option><option value="admin" ${k.rank==='admin'?'selected':''}>🛡️ Админ</option><option value="tester" ${k.rank==='tester'?'selected':''}>🧪 Тестер</option><option value="premium" ${k.rank==='premium'?'selected':''}>💎 Премиум</option><option value="user" ${k.rank==='user'?'selected':''}>👤 Пользователь</option></select></td><td>${k.daily_tokens===0?'Безлимит':(k.tokens_used_day+'/'+k.daily_tokens)}</td><td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'OK':'OFF'}</span></td><td><button class="ghost" onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button> ${k.telegram_id?`<button class="ghost" onclick="quickChat('${esc(k.telegram_id)}')">💬</button>`:''}</td></tr>`).join('');
+  filterUsers();
+}
+async function setUserRank(p,rank){const r=await fetch('/admin/keys/'+p+'/rank',{method:'POST',headers:H(),body:JSON.stringify({rank})});const d=await r.json().catch(()=>({}));if(!r.ok){notify('❌ Ошибка',true);return;}notify('✅ Ранг: '+d.rank_title);loadUsers();}
+async function newUserKey(){const tg=document.getElementById('u_tg').value.trim();const r=await fetch('/admin/keys',{method:'POST',headers:H(),body:JSON.stringify({label:document.getElementById('u_lbl').value||'user',telegram_id:tg?parseInt(tg):null,daily_tokens:parseInt(document.getElementById('u_lim').value)||250000})});const d=await r.json();document.getElementById('u_out').innerText='Токен: '+(d.virtual_key||JSON.stringify(d));loadUsers();}
+async function toggleUser(p,st){await fetch('/admin/keys/'+p+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadUsers();}
+async function loadMaintenance(){const r=await fetch('/admin/maintenance',{headers:H()});if(!r.ok)return;const d=await r.json();MAINT_ON=!!d.enabled;const b=document.getElementById('maintBtn');if(b){b.innerText=MAINT_ON?'🔧 Техработы: ВКЛ':'🔧 Техработы: Выкл';b.style.borderColor=MAINT_ON?'#fbbf24':'rgba(0,240,255,.4)';}if(d.message)document.getElementById('maintMsg').value=d.message;}
+async function toggleMaintenance(){const r=await fetch('/admin/maintenance',{method:'POST',headers:H(),body:JSON.stringify({enabled:!MAINT_ON,message:document.getElementById('maintMsg').value})});if(!r.ok){notify('❌ Ошибка',true);return;}await loadMaintenance();notify(MAINT_ON?'🔧 Техработы ВКЛЮЧЕНЫ':'✅ Техработы ВЫКЛЮЧЕНЫ');}
+async function saveMaintMsg(){const r=await fetch('/admin/maintenance',{method:'POST',headers:H(),body:JSON.stringify({enabled:MAINT_ON,message:document.getElementById('maintMsg').value})});if(r.ok)notify('✅ Текст сохранён');}
+async function loadLogs(){const r=await fetch('/admin/usage',{headers:H()});if(!r.ok)return;const logs=(await r.json()).logs||[];document.getElementById('log_rows').innerHTML=logs.map(l=>`<tr><td><code>${esc(l.key_prefix)}</code></td><td>${esc(l.model)}</td><td>${l.prompt_tokens}/${l.completion_tokens}</td><td><b>${l.total_tokens}</b></td><td><span class="badge ${l.status_code<400?'ok':'off'}">${l.status_code}</span></td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--mut)">Логов пока нет</td></tr>';}
+async function loadReleases(){const r=await fetch('/admin/releases',{headers:H()});if(!r.ok)return;const rels=(await r.json()).releases||[];document.getElementById('rel_rows').innerHTML=rels.map(x=>`<tr><td><b>v${esc(x.version)}</b></td><td><code>${esc(x.github_tag)}</code></td><td>${esc(x.filename)}</td><td><code>${esc((x.sha256||'').slice(0,16))}...</code></td><td>${x.is_latest?'✅':''}</td></tr>`).join('')||'<tr><td colspan="5" style="color:var(--mut)">Релизов пока нет</td></tr>';}
+async function publishRelease(){
+  const r=await fetch('/admin/releases',{method:'POST',headers:H(),body:JSON.stringify({version:document.getElementById('rel_ver').value,github_tag:document.getElementById('rel_tag').value,filename:document.getElementById('rel_file').value,sha256:document.getElementById('rel_sha').value,notes:document.getElementById('rel_notes').value,mandatory:document.getElementById('rel_mand').checked})});
+  const d=await r.json().catch(()=>({})); if(!r.ok){notify('❌ '+(d.detail||r.status),true);return;}
+  notify('🚀 Релиз опубликован!'); loadReleases();
+}
+function quickChat(tgId){document.getElementById('c_tg').value=tgId;showTab('chat',document.querySelectorAll('.nav')[5]);}
+async function loadChat(){const r=await fetch('/admin/chat',{headers:H()});if(!r.ok)return;const msgs=(await r.json()).messages||[];document.getElementById('st_msgs').innerText=msgs.length;const box=document.getElementById('chat_list');box.innerHTML=msgs.map(m=>`<div style="padding:10px 12px;border-radius:10px;background:${m.direction==='out'?'rgba(0,240,255,.10)':'rgba(255,255,255,.04)'};border:1px solid var(--border)"><div style="font-size:11.5px;color:var(--mut);margin-bottom:4px">${m.direction==='out'?'<b>➡️ Вы</b>':'<b>📩 Пользователь</b>'} · <code>${esc(m.telegram_id)}</code> (${esc(m.username||'-')}) · ${esc(m.time)} ${m.telegram_id?`<button class="ghost" style="padding:2px 8px;font-size:11px;margin-left:8px" onclick="document.getElementById('c_tg').value='${esc(m.telegram_id)}'">Ответить</button>`:''}</div><div style="font-size:13px">${esc(m.text)}</div></div>`).join('')||'<div style="color:var(--mut);font-size:13px">Сообщений пока нет</div>';}
+async function sendChatMsg(){const tg=document.getElementById('c_tg').value.trim(),txt=document.getElementById('c_txt').value.trim();if(!tg||!txt){notify('❌ Укажите ID и текст',true);return;}const r=await fetch('/admin/chat/send',{method:'POST',headers:H(),body:JSON.stringify({telegram_id:tg,text:txt})});const d=await r.json().catch(()=>({}));if(!r.ok){notify('❌ '+(d.detail||r.status),true);return;}document.getElementById('c_txt').value='';notify('✅ Отправлено!');loadChat();}
+async function sendBroadcast(){const txt=document.getElementById('bc_txt').value.trim();if(!txt){notify('❌ Введите текст рассылки',true);return;}const r=await fetch('/admin/chat/broadcast',{method:'POST',headers:H(),body:JSON.stringify({text:txt})});const d=await r.json().catch(()=>({}));if(!r.ok){notify('❌ '+(d.detail||r.status),true);return;}document.getElementById('bc_txt').value='';notify('📢 Рассылка: '+d.sent+' доставлено');loadChat();}
+if(ADMIN_TOK){enterAdmin(ADMIN_TOK,'Сессия восстановлена');}
+</script></body></html>

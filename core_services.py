@@ -718,6 +718,28 @@ class SupabaseRestClient:
             telegram_id=int(telegram_id),
         )
 
+    async def list_releases(self, limit: int = 20) -> List[Dict[str, Any]]:
+        url = f"{self.base_url}/rest/v1/app_releases?select=*&order=id.desc&limit={int(limit)}"
+        try:
+            async with self._client() as cli:
+                r = await cli.get(url, headers=self._headers())
+                if r.status_code >= 400:
+                    return []
+                return list(r.json() or [])
+        except Exception:
+            return []
+
+    async def list_usage_logs(self, limit: int = 40) -> List[Dict[str, Any]]:
+        url = f"{self.base_url}/rest/v1/usage_logs?select=*&order=id.desc&limit={int(limit)}"
+        try:
+            async with self._client() as cli:
+                r = await cli.get(url, headers=self._headers())
+                if r.status_code >= 400:
+                    return []
+                return list(r.json() or [])
+        except Exception:
+            return []
+
     async def latest_release(self) -> Optional[Dict[str, Any]]:
         url = f"{self.base_url}/rest/v1/app_releases?is_latest=eq.true&order=id.desc&limit=1"
         async with self._client() as cli:

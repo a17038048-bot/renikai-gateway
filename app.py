@@ -122,8 +122,8 @@ def _tg_menu_markup() -> Dict[str, Any]:
     return {
         "inline_keyboard": [
             [
+                {"text": "👤 Профиль и лимиты", "callback_data": "act:status"},
                 {"text": "🔑 Код входа (ПК)", "callback_data": "act:login"},
-                {"text": "📊 Статус и лимиты", "callback_data": "act:status"},
             ],
             [
                 {"text": "🤖 Модели и ключи", "callback_data": "act:mykey"},
@@ -131,10 +131,31 @@ def _tg_menu_markup() -> Dict[str, Any]:
             ],
             [
                 {"text": "🌐 Сайт и Админка", "callback_data": "act:panel"},
-                {"text": "💬 Поддержка", "callback_data": "act:support"},
+                {"text": "💬 Написать админу", "callback_data": "act:support"},
             ],
         ]
     }
+
+
+def _tg_text_to_action(text: str) -> Optional[str]:
+    low = str(text or "").strip().lower()
+    if not low:
+        return None
+    if any(k in low for k in ("профіль", "профиль", "profile", "статус", "лимит", "ліміт")):
+        return "status"
+    if any(k in low for k in ("код", "вход", "вхід", "войти", "увійти", "login")):
+        return "login"
+    if any(k in low for k in ("модел", "ключ", "провайдер", "mykey")):
+        return "mykey"
+    if any(k in low for k in ("обнов", "онов", "update", "верси")):
+        return "update"
+    if any(k in low for k in ("сайт", "админ", "адмін", "панел", "panel")):
+        return "panel"
+    if any(k in low for k in ("поддерж", "підтрим", "помощ", "допомог", "support")):
+        return "support"
+    if low in ("меню", "menu", "старт", "start", "главная", "головна"):
+        return "start"
+    return None
 
 
 async def _tg_send(
@@ -219,7 +240,7 @@ async def _tg_handle_action(
         except Exception as exc:
             await _tg_send(cli, chat_id, f"❌ Ошибка генерации кода: {exc}", reply_markup=menu)
 
-    elif action in ("status", "mykey", "provider"):
+    elif action in ("status", "mykey", "provider", "profile"):
         try:
             existing = await db.get_user_by_telegram_id(int(tg_id))
             models = await db.resolve_models_for_user(int(tg_id))
@@ -227,18 +248,29 @@ async def _tg_handle_action(
             personal_keys = sum(1 for k in keys if k.assigned_telegram_id == int(tg_id))
             shared_keys = sum(1 for k in keys if k.assigned_telegram_id is None)
             used = int((existing or {}).get("tokens_used_day") or 0)
-            limit = int((existing or {}).get("daily_tokens") or 250000)
+            limit = int((existing or {}).get("daily_tokens") or 0)
+            rk_title = RANKS_CONFIG.get(rank, RANKS_CONFIG["user"])["title"]
+            if limit <= 0:
+                quota_line = f"Токенов сегодня: <b>{used:,} / Безлимит ♾️</b>"
+            else:
+                pct = min(100, int((used / max(1, limit)) * 100))
+                filled = pct // 10
+                bar = "█" * filled + "░" * (10 - filled)
+                quota_line = f"Лимит сегодня: <b>{used:,} / {limit:,}</b> ({pct}%)\n<code>[{bar}]</code>"
             models_preview = "\n".join(
-                f"• <b>{m['name']}</b> (<code>{m['id']}</code>)" for m in models[:10]
-            ) or "<i>Пока нет добавленных моделей. Добавьте их в админке /ui.</i>"
+                f"  • <b>{m['name']}</b> — <code>{m['id']}</code>" for m in models[:10]
+            ) or "  <i>Модели ещё не добавлены.</i>"
             await _tg_send(
                 cli,
                 chat_id,
-                f"<b>🤖 Профиль, ключи и модели</b>\n\n"
-                f"ID: <code>{tg_id}</code> (@{username or first_name or 'нет'})\n"
-                f"Токенов сегодня: <b>{used:,} / {limit:,}</b>\n"
-                f"Личных ключей: <b>{personal_keys}</b> · Общий пул: <b>{shared_keys}</b>\n\n"
-                f"<b>Доступные модели ({len(models)}):</b>\n{models_preview}",
+                f"<b>👤 Профиль RenikAI</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"• Аккаунт: <code>@{username or first_name or tg_id}</code>\n"
+                f"• Telegram ID: <code>{tg_id}</code>\n"
+                f"• Ранг: <b>{rk_title}</b>\n"
+                f"• {quota_line}\n"
+                f"• Ключи: <b>{personal_keys}</b> личных · <b>{shared_keys}</b> общих\n\n"
+                f"<b>🤖 Доступные модели ({len(models)}):</b>\n{models_preview}",
                 reply_markup=menu,
             )
         except Exception as exc:
@@ -366,6 +398,10 @@ async def _telegram_bot_loop() -> None:
                     username = str(user.get("username") or "").lstrip("@")
                     first_name = str(user.get("first_name") or "")
                     if not text.startswith("/"):
+                        mapped_act = _tg_text_to_action(text)
+                        if mapped_act:
+                            await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, mapped_act)
+                            continue
                         _record_chat_msg(int(tg_id), username or first_name, text, direction="in")
                         await _tg_send(
                             cli,
@@ -874,6 +910,48 @@ async def admin_delete_model(model_uuid: str, _admin: None = Depends(require_adm
     return {"ok": True}
 
 
+@app.get("/admin/usage")
+async def admin_usage_logs(_admin: None = Depends(require_admin)):
+    return {"logs": await db.list_usage_logs(40)}
+
+
+@app.get("/admin/releases")
+async def admin_list_releases(_admin: None = Depends(require_admin)):
+    return {"releases": await db.list_releases(20)}
+
+
+@app.post("/admin/chat/broadcast")
+async def admin_broadcast_chat(request: Request, _admin: None = Depends(require_admin)):
+    if not TELEGRAM_BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN not configured")
+    data = await request.json()
+    msg_text = str(data.get("text") or "").strip()
+    if not msg_text:
+        raise HTTPException(status_code=400, detail="Введите текст рассылки")
+    keys = await db.list_keys(500)
+    sent, failed = 0, 0
+    seen_ids = set()
+    async with httpx.AsyncClient(timeout=15.0, trust_env=False) as cli:
+        for k in keys:
+            tg_id = k.get("telegram_id")
+            if not tg_id or tg_id in seen_ids or not k.get("is_active", True):
+                continue
+            seen_ids.add(tg_id)
+            try:
+                r = await cli.post(
+                    f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
+                    json={"chat_id": int(tg_id), "text": f"<b>📢 Объявление RenikAI:</b>\n\n{msg_text}", "parse_mode": "HTML"},
+                )
+                if r.status_code < 400:
+                    sent += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+    _record_chat_msg(0, "BROADCAST", msg_text, direction="out")
+    return {"ok": True, "sent": sent, "failed": failed}
+
+
 @app.post("/admin/releases")
 async def admin_publish_release(request: Request, _admin: None = Depends(require_admin)):
     data = await request.json()
@@ -894,356 +972,4 @@ async def admin_publish_release(request: Request, _admin: None = Depends(require
 
 @app.get("/ui", response_class=HTMLResponse)
 async def admin_ui():
-    return HTMLResponse(
-        """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RenikAI Cloud Admin</title>
-<style>
-:root{--bg:#060911;--card:rgba(15,23,42,.82);--border:rgba(148,163,184,.14);--acc:#38bdf8;--txt:#e2e8f0;--mut:#94a3b8}
-*{box-sizing:border-box}
-body{margin:0;font-family:Inter,Segoe UI,system-ui,sans-serif;background:radial-gradient(circle at top,#0f1c38 0%,var(--bg) 55%);color:var(--txt);padding:24px;min-height:100vh}
-.wrap{max-width:1100px;margin:0 auto}
-.card{background:var(--card);backdrop-filter:blur(16px);border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:16px}
-h1{font-size:21px;margin:0 0 6px;color:#f8fafc}
-h2{font-size:15px;margin:0 0 12px;color:#cbd5e1}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-input,select,button{background:rgba(15,23,42,.95);color:var(--txt);border:1px solid var(--border);border-radius:10px;padding:9px 12px;font-size:13px;outline:none}
-input:focus,select:focus{border-color:var(--acc)}
-button{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.45);cursor:pointer;font-weight:600;transition:.15s}
-button:hover{background:rgba(56,189,248,.28)}
-button.danger{background:rgba(239,68,68,.15);border-color:rgba(239,68,68,.4);color:#fca5a5}
-.tabs{display:flex;gap:8px;margin-bottom:16px}
-.tab{padding:9px 16px;border-radius:10px;border:1px solid var(--border);background:rgba(15,23,42,.6);cursor:pointer;font-weight:600;color:var(--mut)}
-.tab.active{background:rgba(56,189,248,.2);border-color:var(--acc);color:#f8fafc}
-.pane{display:none}.pane.active{display:block}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.06)}
-.badge{padding:3px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(56,189,248,.14);color:#7dd3fc}
-.badge.ok{background:rgba(34,197,94,.16);color:#86efac}
-.badge.off{background:rgba(239,68,68,.16);color:#fca5a5}
-</style></head><body><div class="wrap">
-<div class="card" id="loginCard">
-  <h1>RenikAI Cloud Control Center</h1>
-  <p style="color:var(--mut);margin:0 0 14px;font-size:13px">Вход в панель управления (только для Владельца и Админов через <b>@Renikaibot</b> или по секретному ключу)</p>
-  <div class="row" style="margin-bottom:10px">
-    <a href="https://t.me/Renikaibot" target="_blank" style="text-decoration:none"><button type="button">🤖 Открыть @Renikaibot (/login)</button></a>
-    <input id="tgIdentity" placeholder="@username или Telegram ID" style="width:200px">
-    <input id="tgCode" placeholder="6-значный код" style="width:150px" maxlength="12">
-    <button onclick="loginViaTelegram()">Войти через Telegram</button>
-  </div>
-  <div class="row">
-    <input id="adm" type="password" placeholder="Или ADMIN_SECRET" style="width:220px">
-    <button onclick="connectAll()">Войти по секрету</button>
-    <span id="status" style="font-size:12.5px;color:#7dd3fc"></span>
-  </div>
-</div>
-
-<div id="adminBody" style="display:none">
-<div class="card" style="padding:12px 18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-  <span id="authInfo" style="font-size:13px;color:#86efac;font-weight:600">✅ Авторизован</span>
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-    <span id="toast" style="font-size:12.5px;color:#7dd3fc"></span>
-    <button id="maintBtn" onclick="toggleMaintenance()">🔧 Техработы: Выкл</button>
-    <button class="danger" onclick="logoutAdmin()">Выйти</button>
-  </div>
-</div>
-
-<div class="tabs">
-  <div class="tab active" onclick="showTab('keys',this)">🔑 API-ключи</div>
-  <div class="tab" onclick="showTab('models',this)">🤖 Модели и шаблоны</div>
-  <div class="tab" onclick="showTab('users',this)">👥 Пользователи и ранги</div>
-  <div class="tab" onclick="showTab('chat',this)">💬 Чат с пользователями</div>
-</div>
-<div class="row" style="margin-bottom:14px">
-  <span class="badge">👥 Пользователей: <b id="st_users">0</b></span>
-  <span class="badge">🔑 Ключей: <b id="st_keys">0</b></span>
-  <span class="badge">🤖 Моделей: <b id="st_models">0</b></span>
-  <span class="badge">💬 Сообщений: <b id="st_msgs">0</b></span>
-</div>
-
-<div id="pane-keys" class="pane active">
-  <div class="card">
-    <h2>Добавить API-ключ (в общий пул или лично пользователю)</h2>
-    <div class="row">
-      <select id="pk_prov" onchange="onProvChange()">
-        <option value="openrouter">OpenRouter</option>
-        <option value="gemini">Google Gemini</option>
-        <option value="openai">OpenAI</option>
-        <option value="deepseek">DeepSeek</option>
-        <option value="custom">Свой URL</option>
-      </select>
-      <input id="pk_url" value="https://openrouter.ai/api/v1" placeholder="Base URL" style="width:240px">
-      <input id="pk_lbl" placeholder="Метка (напр. OpenRouter #1)" style="width:180px">
-      <input id="pk_key" placeholder="API ключ (sk-or-v1-... / AIza...)" style="width:260px">
-      <input id="pk_tg" placeholder="Telegram ID (пусто = для всех)" style="width:200px">
-      <input id="pk_user" placeholder="@username (опционально)" style="width:160px">
-      <button onclick="addProviderKey()">+ Добавить ключ</button>
-    </div>
-  </div>
-  <div class="card">
-    <table><thead><tr><th>Провайдер</th><th>Метка</th><th>Ключ</th><th>Кому выдан</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="pk_rows"></tbody></table>
-  </div>
-</div>
-
-<div id="pane-models" class="pane">
-  <div class="card">
-    <h2>Быстрые шаблоны моделей</h2>
-    <div class="row" style="margin-bottom:14px">
-      <select id="pr_name">
-        <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option>
-        <option value="openrouter_top">OpenRouter Pro (Топ платных)</option>
-        <option value="gemini">Google Gemini (Прямой API)</option>
-        <option value="openai">OpenAI GPT</option>
-      </select>
-      <input id="pr_tg" placeholder="Telegram ID (пусто = всем)" style="width:200px">
-      <button onclick="applyPreset()">⚡ Применить шаблон</button>
-    </div>
-    <h2>Добавить свою модель вручную</h2>
-    <div class="row">
-      <input id="m_name" placeholder="Название (напр. Claude 3.7)" style="width:200px">
-      <input id="m_id" placeholder="ID модели (напр. anthropic/claude-3.7-sonnet)" style="width:280px">
-      <select id="m_prov">
-        <option value="openrouter">openrouter</option>
-        <option value="gemini">gemini</option>
-        <option value="openai">openai</option>
-        <option value="deepseek">deepseek</option>
-      </select>
-      <input id="m_tg" placeholder="Telegram ID (пусто = всем)" style="width:190px">
-      <button onclick="addModel()">+ Добавить модель</button>
-    </div>
-  </div>
-  <div class="card">
-    <table><thead><tr><th>Название</th><th>ID модели</th><th>Провайдер</th><th>Доступ</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="m_rows"></tbody></table>
-  </div>
-</div>
-
-<div id="pane-users" class="pane">
-  <div class="card">
-    <h2>Выдать доступ вручную или посмотреть пользователей из Telegram</h2>
-    <div class="row">
-      <input id="u_lbl" placeholder="Имя / @username">
-      <input id="u_tg" placeholder="Telegram ID">
-      <input id="u_lim" type="number" value="250000" placeholder="Токенов/день" style="width:140px">
-      <button onclick="newUserKey()">+ Выдать доступ</button>
-    </div>
-    <div id="u_out" style="margin-top:10px;color:#7dd3fc;font-family:monospace"></div>
-  </div>
-  <div class="card">
-    <div class="row" style="margin-bottom:10px;justify-content:space-between">
-      <h2 style="margin:0">Список пользователей</h2>
-      <input id="u_search" oninput="filterUsers()" placeholder="Поиск по @username или ID..." style="width:240px">
-    </div>
-    <table><thead><tr><th>Пользователь</th><th>Telegram ID</th><th>Ранг</th><th>Лимит/день</th><th>Статус</th><th>Действие</th></tr></thead><tbody id="u_rows"></tbody></table>
-  </div>
-</div>
-
-<div id="pane-chat" class="pane">
-  <div class="card">
-    <h2>Отправить сообщение пользователю через @Renikaibot</h2>
-    <div class="row">
-      <input id="c_tg" placeholder="Telegram ID получателя" style="width:200px">
-      <input id="c_txt" placeholder="Текст сообщения..." style="flex:1;min-width:260px">
-      <button onclick="sendChatMsg()">📨 Отправить в Telegram</button>
-      <button onclick="loadChat()">🔄 Обновить</button>
-    </div>
-  </div>
-  <div class="card">
-    <h2>История сообщений с пользователями</h2>
-    <div id="chat_list" style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto"></div>
-  </div>
-</div>
-
-</div><!-- /adminBody -->
-</div><script>
-const URLS={openrouter:'https://openrouter.ai/api/v1',gemini:'https://generativelanguage.googleapis.com/v1beta/openai',openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com/v1',custom:''};
-let ADMIN_TOK=sessionStorage.getItem('renik_admin_tok')||'';
-const H=()=>({'X-Admin-Secret':ADMIN_TOK||document.getElementById('adm').value,'Content-Type':'application/json'});
-function notify(msg,err=false){
-  const el=document.getElementById('toast');
-  if(el){el.style.color=err?'#fca5a5':'#86efac';el.innerText=msg;}
-}
-function onProvChange(){document.getElementById('pk_url').value=URLS[document.getElementById('pk_prov').value]||'';}
-function showTab(id,el){
-  document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
-  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
-  document.getElementById('pane-'+id).classList.add('active'); el.classList.add('active');
-}
-async function enterAdmin(secret,info){
-  ADMIN_TOK=secret; sessionStorage.setItem('renik_admin_tok',secret);
-  document.getElementById('loginCard').style.display='none';
-  document.getElementById('adminBody').style.display='block';
-  document.getElementById('authInfo').innerText=info||'✅ Авторизован';
-  await Promise.all([loadProviderKeys(),loadModels(),loadUsers(),loadMaintenance(),loadChat()]);
-}
-function logoutAdmin(){
-  ADMIN_TOK=''; sessionStorage.removeItem('renik_admin_tok');
-  document.getElementById('adminBody').style.display='none';
-  document.getElementById('loginCard').style.display='block';
-}
-async function loginViaTelegram(){
-  const identity=document.getElementById('tgIdentity').value.trim();
-  const code=document.getElementById('tgCode').value.trim();
-  if(!identity||!code){document.getElementById('status').innerText='❌ Введите @username (или ID) и 6-значный код';return;}
-  const r=await fetch('/auth/admin/telegram',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identity,code})});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){document.getElementById('status').innerText='❌ '+(d.detail||'Ошибка входа');return;}
-  await enterAdmin(d.admin_secret,'✅ '+d.rank_title+': @'+(d.username||d.telegram_id));
-}
-async function connectAll(){
-  const sec=document.getElementById('adm').value.trim();
-  const r=await fetch('/admin/keys',{headers:{'X-Admin-Secret':sec,'Content-Type':'application/json'}});
-  if(!r.ok){document.getElementById('status').innerText='❌ Неверный ADMIN_SECRET';return;}
-  await enterAdmin(sec,'✅ Вход по ADMIN_SECRET');
-}
-function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-function filterUsers(){
-  const q=(document.getElementById('u_search').value||'').trim().toLowerCase();
-  document.querySelectorAll('#u_rows tr').forEach(tr=>{
-    tr.style.display=!q||tr.innerText.toLowerCase().includes(q)?'':'none';
-  });
-}
-async function loadProviderKeys(){
-  const r=await fetch('/admin/provider-keys',{headers:H()}); if(!r.ok)return;
-  const d=await r.json(); const list=d.provider_keys||[];
-  const su=document.getElementById('st_keys'); if(su) su.innerText=list.length;
-  document.getElementById('pk_rows').innerHTML=list.map(k=>`<tr>
-    <td><span class="badge">${esc(k.provider)}</span></td>
-    <td>${esc(k.label||'-')}</td>
-    <td><code>${esc(k.api_key_masked)}</code></td>
-    <td>${k.assigned_telegram_id?('👤 '+esc(k.assigned_telegram_id)+' '+esc(k.assigned_username)):'🌐 Все (общий пул)'}</td>
-    <td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'Активен':'Выкл'}</span></td>
-    <td><button onclick="togglePK('${esc(k.id)}',${!k.is_active})">${k.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delPK('${esc(k.id)}')">Удалить</button></td>
-  </tr>`).join('');
-}
-async function addProviderKey(){
-  const keyVal=document.getElementById('pk_key').value.trim();
-  if(!keyVal){notify('❌ Введите API-ключ провайдера!',true);return;}
-  const r=await fetch('/admin/provider-keys',{method:'POST',headers:H(),body:JSON.stringify({
-    provider:document.getElementById('pk_prov').value,
-    base_url:document.getElementById('pk_url').value,
-    label:document.getElementById('pk_lbl').value,
-    api_key:keyVal,
-    assigned_telegram_id:document.getElementById('pk_tg').value,
-    assigned_username:document.getElementById('pk_user').value
-  })});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
-  document.getElementById('pk_key').value=''; notify('✅ API-ключ добавлен!'); loadProviderKeys();
-}
-async function togglePK(id,st){const r=await fetch('/admin/provider-keys/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})}); if(!r.ok){notify('❌ Ошибка',true);return;} loadProviderKeys();}
-async function delPK(id){const r=await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()}); if(!r.ok){notify('❌ Ошибка',true);return;} notify('🗑️ Ключ удалён'); loadProviderKeys();}
-async function loadModels(){
-  const r=await fetch('/admin/models',{headers:H()}); if(!r.ok)return;
-  const d=await r.json(); const list=d.models||[];
-  const sm=document.getElementById('st_models'); if(sm) sm.innerText=list.length;
-  document.getElementById('m_rows').innerHTML=list.map(m=>`<tr>
-    <td><b>${esc(m.display_name)}</b></td>
-    <td><code>${esc(m.model_id)}</code></td>
-    <td><span class="badge">${esc(m.provider)}</span></td>
-    <td>${m.assigned_telegram_id?('👤 '+esc(m.assigned_telegram_id)):'🌐 Все'}</td>
-    <td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td>
-    <td><button onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td>
-  </tr>`).join('');
-}
-async function applyPreset(){
-  const r=await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_telegram_id:document.getElementById('pr_tg').value})});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
-  notify('⚡ Добавлено моделей по шаблону: '+(d.added||0)); loadModels();
-}
-async function addModel(){
-  const mid=document.getElementById('m_id').value.trim();
-  if(!mid){notify('❌ Введите ID модели!',true);return;}
-  const r=await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify({
-    display_name:document.getElementById('m_name').value,
-    model_id:mid,
-    provider:document.getElementById('m_prov').value,
-    assigned_telegram_id:document.getElementById('m_tg').value
-  })});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
-  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; notify('✅ Модель добавлена!'); loadModels();
-}
-async function toggleM(id,st){await fetch('/admin/models/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadModels();}
-async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()}); notify('🗑️ Модель удалена'); loadModels();}
-async function loadUsers(){
-  const r=await fetch('/admin/keys',{headers:H()}); if(!r.ok)return;
-  const d=await r.json(); const list=d.keys||[];
-  const su=document.getElementById('st_users'); if(su) su.innerText=list.length;
-  document.getElementById('u_rows').innerHTML=list.map(k=>`<tr>
-    <td>${esc(k.label||'-')}</td>
-    <td><code>${esc(k.telegram_id||'-')}</code></td>
-    <td>
-      <select onchange="setUserRank('${encodeURIComponent(k.key_prefix)}',this.value)">
-        <option value="owner" ${k.rank==='owner'?'selected':''}>👑 Владелец</option>
-        <option value="admin" ${k.rank==='admin'?'selected':''}>🛡️ Админ</option>
-        <option value="tester" ${k.rank==='tester'?'selected':''}>🧪 Тестер</option>
-        <option value="premium" ${k.rank==='premium'?'selected':''}>💎 Премиум</option>
-        <option value="user" ${k.rank==='user'?'selected':''}>👤 Пользователь</option>
-      </select>
-    </td>
-    <td>${k.daily_tokens===0?'Безлимит':(k.tokens_used_day+'/'+k.daily_tokens)}</td>
-    <td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'OK':'OFF'}</span></td>
-    <td>
-      <button onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button>
-      ${k.telegram_id?`<button onclick="quickChat('${esc(k.telegram_id)}')">💬</button>`:''}
-    </td>
-  </tr>`).join('');
-  filterUsers();
-}
-let MAINT_ON=false;
-async function loadMaintenance(){
-  const r=await fetch('/admin/maintenance',{headers:H()}); if(!r.ok)return;
-  const d=await r.json(); MAINT_ON=!!d.enabled;
-  const b=document.getElementById('maintBtn');
-  if(b){b.innerText=MAINT_ON?'🔧 Техработы: ВКЛ':'🔧 Техработы: Выкл'; b.style.borderColor=MAINT_ON?'#f59e0b':'rgba(56,189,248,.45)';}
-}
-async function toggleMaintenance(){
-  const r=await fetch('/admin/maintenance',{method:'POST',headers:H(),body:JSON.stringify({enabled:!MAINT_ON})});
-  if(!r.ok){notify('❌ Ошибка переключения техработ',true);return;}
-  await loadMaintenance();
-  notify(MAINT_ON?'🔧 Техработы ВКЛЮЧЕНЫ (доступ у Владельца, Админа и Тестера)':'✅ Техработы ВЫКЛЮЧЕНЫ (открыто для всех)');
-}
-function quickChat(tgId){
-  document.getElementById('c_tg').value=tgId;
-  const tab=document.querySelectorAll('.tab')[3];
-  if(tab) showTab('chat',tab);
-}
-async function loadChat(){
-  const r=await fetch('/admin/chat',{headers:H()}); if(!r.ok)return;
-  const d=await r.json();
-  const box=document.getElementById('chat_list');
-  const msgs=d.messages||[];
-  const sm=document.getElementById('st_msgs'); if(sm) sm.innerText=msgs.length;
-  if(!msgs.length){box.innerHTML='<div style="color:var(--mut);font-size:13px">Пока нет сообщений. Когда пользователь напишет боту @Renikaibot, сообщение появится здесь.</div>';return;}
-  box.innerHTML=msgs.map(m=>`<div style="padding:10px 12px;border-radius:10px;background:${m.direction==='out'?'rgba(56,189,248,.12)':'rgba(255,255,255,.04)'};border:1px solid var(--border)">
-    <div style="font-size:11.5px;color:var(--mut);margin-bottom:4px">
-      ${m.direction==='out'?'<b>➡️ Вы пользователю</b>':'<b>📩 От пользователя</b>'} · <code>${m.telegram_id}</code> (${m.username||'-'}) · ${m.time}
-      <button style="padding:2px 8px;font-size:11px;margin-left:8px" onclick="document.getElementById('c_tg').value='${m.telegram_id}'">Ответить</button>
-    </div>
-    <div style="font-size:13px">${(m.text||'').replace(/</g,'&lt;')}</div>
-  </div>`).join('');
-}
-async function sendChatMsg(){
-  const tg=document.getElementById('c_tg').value.trim();
-  const txt=document.getElementById('c_txt').value.trim();
-  if(!tg||!txt){notify('❌ Укажите Telegram ID и текст сообщения',true);return;}
-  const r=await fetch('/admin/chat/send',{method:'POST',headers:H(),body:JSON.stringify({telegram_id:tg,text:txt})});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){notify('❌ Ошибка: '+(d.detail||r.status),true);return;}
-  document.getElementById('c_txt').value=''; notify('✅ Сообщение отправлено в Telegram!'); loadChat();
-}
-async function setUserRank(prefixEnc,rank){
-  const r=await fetch('/admin/keys/'+prefixEnc+'/rank',{method:'POST',headers:H(),body:JSON.stringify({rank})});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok){notify('❌ Ошибка смены ранга: '+(d.detail||r.status),true);return;}
-  notify('✅ Ранг обновлён: '+d.rank_title); loadUsers();
-}
-async function newUserKey(){
-  const tg=document.getElementById('u_tg').value.trim();
-  const r=await fetch('/admin/keys',{method:'POST',headers:H(),body:JSON.stringify({label:document.getElementById('u_lbl').value||'user',telegram_id:tg?parseInt(tg):null,daily_tokens:parseInt(document.getElementById('u_lim').value)||250000})});
-  const d=await r.json(); document.getElementById('u_out').innerText='Токен доступа: '+(d.virtual_key||JSON.stringify(d)); loadUsers();
-}
-async function toggleUser(pEnc,st){await fetch('/admin/keys/'+pEnc+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadUsers();}
-if(ADMIN_TOK){enterAdmin(ADMIN_TOK,'✅ Сессия восстановлена');}
-</script></body></html>"""
-    )
+    return HTMLResponse(pathlib.Path(__file__).with_name("admin_ui.html").read_text(encoding="utf-8"))
