@@ -121,23 +121,28 @@ def _is_maintenance_bypass(rank: str) -> bool:
     return rank in ("owner", "admin", "tester")
 
 
-def _tg_menu_markup() -> Dict[str, Any]:
-    return {
-        "inline_keyboard": [
-            [
-                {"text": "◈ Профиль и лимиты", "callback_data": "act:status"},
-                {"text": "⚿ Код входа (ПК)", "callback_data": "act:login"},
-            ],
-            [
-                {"text": "◎ Модели и ключи", "callback_data": "act:mykey"},
-                {"text": "↻ Обновления", "callback_data": "act:update"},
-            ],
-            [
-                {"text": "▤ Сайт и Админка", "callback_data": "act:panel"},
-                {"text": "◇ Написать админу", "callback_data": "act:support"},
-            ],
-        ]
-    }
+def _tg_menu_markup(rank: str = "user") -> Dict[str, Any]:
+    rows = [
+        [
+            {"text": "◈ Профиль и лимиты", "callback_data": "act:status"},
+            {"text": "⚿ Код входа (ПК)", "callback_data": "act:login"},
+        ],
+    ]
+    if rank in ("owner", "admin"):
+        rows.append([
+            {"text": "◎ Модели и ключи", "callback_data": "act:mykey"},
+            {"text": "↻ Обновления", "callback_data": "act:update"},
+        ])
+        rows.append([
+            {"text": "▤ Сайт и Админка", "callback_data": "act:panel"},
+            {"text": "◇ Написать админу", "callback_data": "act:support"},
+        ])
+    else:
+        rows.append([
+            {"text": "↻ Обновления", "callback_data": "act:update"},
+            {"text": "◇ Написать админу", "callback_data": "act:support"},
+        ])
+    return {"inline_keyboard": rows}
 
 
 def _tg_text_to_action(text: str) -> Optional[str]:
@@ -219,8 +224,8 @@ async def _tg_handle_action(
     first_name: str,
     action: str,
 ) -> None:
-    menu = _tg_menu_markup()
     rank = await _get_tg_rank(int(tg_id))
+    menu = _tg_menu_markup(rank)
     if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rank):
         await _tg_send(cli, chat_id, str(MAINTENANCE_STATE.get("message") or "🔧 Ведутся технические работы."))
         return
@@ -273,7 +278,36 @@ async def _tg_handle_action(
         except Exception as exc:
             await _tg_send(cli, chat_id, f"❌ Ошибка генерации кода: {exc}", reply_markup=menu)
 
-    elif action in ("status", "mykey", "provider", "profile"):
+    elif action in ("mykey", "provider"):
+        if rank not in ("owner", "admin"):
+            await _tg_send(cli, chat_id, "✕ Раздел «Модели и ключи» доступен только Владельцу и Админам.", reply_markup=menu)
+            return
+        try:
+            all_keys = await db.list_provider_keys()
+            all_models = await db.list_models()
+            keys_txt = "\n".join(
+                f"  • <b>{k['provider']}</b> ({k.get('label') or '-'}) — <code>{k['api_key_masked']}</code> "
+                f"[{'Вкл' if k.get('is_active') else 'Пауза'}]"
+                for k in all_keys[:10]
+            ) or "  <i>Нет добавленных ключей.</i>"
+            models_txt = "\n".join(
+                f"  • <b>{m['display_name']}</b> — <code>{m['model_id']}</code> ({m['provider']})"
+                for m in all_models[:12]
+            ) or "  <i>Нет добавленных моделей (используется авто-выбор бесплатных).</i>"
+            await _tg_send(
+                cli,
+                chat_id,
+                f"<b>◎ Управление моделями и ключами</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"<b>API-ключи ({len(all_keys)}):</b>\n{keys_txt}\n\n"
+                f"<b>Модели ({len(all_models)}):</b>\n{models_txt}\n\n"
+                f"Добавить или изменить модели можно в админке:\nhttps://renikai-gateway.onrender.com/ui",
+                reply_markup=menu,
+            )
+        except Exception as exc:
+            await _tg_send(cli, chat_id, f"✕ Ошибка загрузки ключей/моделей: {exc}", reply_markup=menu)
+
+    elif action in ("status", "profile"):
         try:
             existing = await db.get_user_by_telegram_id(int(tg_id))
             models = await db.resolve_models_for_user(int(tg_id))
@@ -463,26 +497,42 @@ async def _telegram_bot_loop() -> None:
                             await _tg_send(cli, int(chat_id), "✕ Нет активных API-ключей. Добавьте ключ в админке /ui.", reply_markup=_tg_menu_markup())
                             continue
                         models = await db.resolve_models_for_user(int(tg_id))
-                        chosen_model = models[0]["id"] if models else "google/gemini-2.0-flash-exp:free"
+                        model_candidates = [m["id"] for m in models] if models else []
+                        for free_m in ("openrouter/free", "deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"):
+                            if free_m not in model_candidates:
+                                model_candidates.append(free_m)
                         reply_text = ""
+                        last_err = ""
                         for b_url, a_key in candidates:
-                            try:
-                                resp = await cli.post(
-                                    f"{b_url}/chat/completions",
-                                    headers={"Authorization": f"Bearer {a_key}", "Content-Type": "application/json"},
-                                    json={"model": chosen_model, "messages": [{"role": "user", "content": text}]},
-                                    timeout=45.0,
-                                )
-                                if resp.status_code < 400:
-                                    j = resp.json()
-                                    reply_text = str(((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-                                    break
-                            except Exception:
-                                continue
+                            req_headers = {
+                                "Authorization": f"Bearer {a_key}",
+                                "Content-Type": "application/json",
+                                "HTTP-Referer": "https://renikai-gateway.onrender.com",
+                                "X-Title": "RenikAI",
+                            }
+                            for chosen_model in model_candidates[:4]:
+                                try:
+                                    resp = await cli.post(
+                                        f"{b_url}/chat/completions",
+                                        headers=req_headers,
+                                        json={"model": chosen_model, "messages": [{"role": "user", "content": text}]},
+                                        timeout=45.0,
+                                    )
+                                    if resp.status_code < 400:
+                                        j = resp.json()
+                                        reply_text = str(((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                                        if reply_text:
+                                            break
+                                    else:
+                                        last_err = f"HTTP {resp.status_code}: {resp.text[:140]}"
+                                except Exception as exc:
+                                    last_err = str(exc)[:120]
+                            if reply_text:
+                                break
                         if reply_text:
                             await _tg_send(cli, int(chat_id), reply_text[:4000])
                         else:
-                            await _tg_send(cli, int(chat_id), "✕ Модель временно не ответила. Попробуйте позже.", reply_markup=_tg_menu_markup())
+                            await _tg_send(cli, int(chat_id), f"✕ Модель не ответила ({last_err or 'ошибка шлюза'}).", reply_markup=_tg_menu_markup(rk))
                         continue
                     parts = text.split(maxsplit=1)
                     cmd = parts[0].lower().split("@")[0].lstrip("/")
@@ -1031,6 +1081,23 @@ async def admin_apply_preset(request: Request, _admin: None = Depends(require_ad
     tg_id = int(tg_raw) if tg_raw.isdigit() else None
     count = await db.apply_model_preset(str(data.get("preset") or ""), assigned_telegram_id=tg_id)
     return {"ok": True, "added": count}
+
+
+@app.patch("/admin/models/{model_uuid}")
+async def admin_update_model(model_uuid: str, request: Request, _admin: None = Depends(require_admin)):
+    data = await request.json()
+    tg_raw = str(data.get("assigned_telegram_id") or "").strip()
+    clear_tg = tg_raw == ""
+    tg_id = int(tg_raw) if tg_raw.isdigit() else None
+    row = await db.update_model(
+        model_uuid,
+        display_name=data.get("display_name"),
+        model_id=data.get("model_id"),
+        provider=data.get("provider"),
+        assigned_telegram_id=tg_id,
+        clear_assigned=clear_tg,
+    )
+    return {"ok": True, "model": row}
 
 
 @app.post("/admin/models/{model_uuid}/toggle")

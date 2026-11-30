@@ -122,6 +122,7 @@ def infer_rank_from_limits(daily_tokens: int, rpm_limit: int, telegram_id: Optio
 
 PROVIDER_BASE_URLS: Dict[str, str] = {
     "openrouter": "https://openrouter.ai/api/v1",
+    "nvidia": "https://integrate.api.nvidia.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "openai": "https://api.openai.com/v1",
     "deepseek": "https://api.deepseek.com/v1",
@@ -133,11 +134,20 @@ MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
         "title": "OpenRouter Free (Топ бесплатных)",
         "provider": "openrouter",
         "models": [
-            {"display_name": "Gemini 2.0 Flash (Free)", "model_id": "google/gemini-2.0-flash-exp:free"},
+            {"display_name": "OpenRouter Free (Auto)", "model_id": "openrouter/free"},
             {"display_name": "DeepSeek R1 (Free)", "model_id": "deepseek/deepseek-r1:free"},
             {"display_name": "DeepSeek V3 (Free)", "model_id": "deepseek/deepseek-chat-v3-0324:free"},
             {"display_name": "Llama 3.3 70B (Free)", "model_id": "meta-llama/llama-3.3-70b-instruct:free"},
             {"display_name": "Qwen 2.5 Coder 32B (Free)", "model_id": "qwen/qwen-2.5-coder-32b-instruct:free"},
+        ],
+    },
+    "nvidia": {
+        "title": "NVIDIA NIM (Бесплатные/облачные)",
+        "provider": "nvidia",
+        "models": [
+            {"display_name": "Llama 3.3 70B (NVIDIA)", "model_id": "meta/llama-3.3-70b-instruct"},
+            {"display_name": "DeepSeek R1 (NVIDIA)", "model_id": "deepseek-ai/deepseek-r1"},
+            {"display_name": "Nemotron 70B (NVIDIA)", "model_id": "nvidia/llama-3.1-nemotron-70b-instruct"},
         ],
     },
     "openrouter_top": {
@@ -585,6 +595,38 @@ class SupabaseRestClient:
             )
             r.raise_for_status()
             return len(r.json() or [])
+
+    async def update_model(
+        self,
+        model_uuid: str,
+        display_name: Optional[str] = None,
+        model_id: Optional[str] = None,
+        provider: Optional[str] = None,
+        assigned_telegram_id: Optional[int] = None,
+        clear_assigned: bool = False,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {}
+        if display_name is not None and display_name.strip():
+            payload["display_name"] = display_name.strip()[:80]
+        if model_id is not None and model_id.strip():
+            payload["model_id"] = model_id.strip()
+        if provider is not None and provider.strip():
+            payload["provider"] = provider.strip().lower()
+        if clear_assigned:
+            payload["assigned_telegram_id"] = None
+        elif assigned_telegram_id is not None:
+            payload["assigned_telegram_id"] = int(assigned_telegram_id)
+        if not payload:
+            return {}
+        async with self._client() as cli:
+            r = await cli.patch(
+                f"{self.base_url}/rest/v1/gateway_models?id=eq.{model_uuid}",
+                headers=self._headers({"Prefer": "return=representation"}),
+                json=payload,
+            )
+            r.raise_for_status()
+            rows = r.json() or []
+        return rows[0] if rows else {}
 
     async def delete_model(self, model_uuid: str) -> None:
         async with self._client() as cli:

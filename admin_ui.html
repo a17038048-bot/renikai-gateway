@@ -121,7 +121,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
         <h2>Добавить API-ключ (общий пул или лично пользователю)</h2>
         <div class="row">
           <select id="pk_prov" onchange="onProvChange()">
-            <option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">Свой URL</option>
+            <option value="openrouter">OpenRouter</option><option value="nvidia">NVIDIA NIM</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">Свой URL</option>
           </select>
           <input id="pk_url" value="https://openrouter.ai/api/v1" placeholder="Base URL" style="width:230px">
           <input id="pk_lbl" placeholder="Метка (напр. OR #1)" style="width:150px">
@@ -139,18 +139,20 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
         <h2>Шаблоны моделей в 1 клик</h2>
         <div class="row" style="margin-bottom:14px">
           <select id="pr_name">
-            <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option><option value="openrouter_top">OpenRouter Pro (Топ платных)</option><option value="gemini">Google Gemini (Прямой API)</option><option value="openai">OpenAI GPT</option>
+            <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option><option value="openrouter_top">OpenRouter Pro (Топ платных)</option><option value="nvidia">NVIDIA NIM (Бесплатные/облачные)</option><option value="gemini">Google Gemini (Прямой API)</option><option value="openai">OpenAI GPT</option>
           </select>
           <input id="pr_tg" placeholder="Telegram ID (пусто = всем)" style="width:200px">
           <button onclick="applyPreset()">Применить шаблон</button>
         </div>
-        <h2>+ Добавить свою модель</h2>
+        <h2 id="m_form_title">+ Добавить или изменить модель</h2>
         <div class="row">
+          <input id="m_edit_id" type="hidden">
           <input id="m_name" placeholder="Название (напр. Claude 3.7)" style="width:200px">
-          <input id="m_id" placeholder="ID модели (anthropic/claude-3.7-sonnet)" style="width:280px">
-          <select id="m_prov"><option value="openrouter">openrouter</option><option value="gemini">gemini</option><option value="openai">openai</option><option value="deepseek">deepseek</option></select>
-          <input id="m_tg" placeholder="Telegram ID (пусто = всем)" style="width:190px">
-          <button onclick="addModel()">+ Добавить</button>
+          <input id="m_id" placeholder="ID модели (anthropic/claude-3.7-sonnet)" style="width:270px">
+          <select id="m_prov"><option value="openrouter">openrouter</option><option value="nvidia">nvidia</option><option value="gemini">gemini</option><option value="openai">openai</option><option value="deepseek">deepseek</option><option value="custom">custom</option></select>
+          <input id="m_tg" placeholder="Telegram ID (пусто = всем)" style="width:180px">
+          <button id="m_save_btn" onclick="saveModel()">+ Добавить</button>
+          <button id="m_cancel_btn" class="ghost" onclick="cancelEditModel()" style="display:none">Отмена</button>
         </div>
       </div>
       <div class="card"><table><thead><tr><th>Название</th><th>ID модели</th><th>Провайдер</th><th>Доступ</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="m_rows"></tbody></table></div>
@@ -204,7 +206,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 </div>
 
 <script>
-const URLS={openrouter:'https://openrouter.ai/api/v1',gemini:'https://generativelanguage.googleapis.com/v1beta/openai',openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com/v1',custom:''};
+const URLS={openrouter:'https://openrouter.ai/api/v1',nvidia:'https://integrate.api.nvidia.com/v1',gemini:'https://generativelanguage.googleapis.com/v1beta/openai',openai:'https://api.openai.com/v1',deepseek:'https://api.deepseek.com/v1',custom:''};
 let ADMIN_TOK=sessionStorage.getItem('renik_admin_tok')||''; let MAINT_ON=false;
 const H=()=>({'X-Admin-Secret':ADMIN_TOK,'Content-Type':'application/json'});
 const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -278,21 +280,44 @@ async function addProviderKey(){
 }
 async function togglePK(id,st){await fetch('/admin/provider-keys/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadProviderKeys();}
 async function delPK(id){await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()});notify('Удалён');loadProviderKeys();}
+let _MODELS_CACHE=[];
 async function loadModels(){
   const r=await fetch('/admin/models',{headers:H()}); if(!r.ok)return;
-  const list=(await r.json()).models||[]; document.getElementById('st_models').innerText=list.length;
-  document.getElementById('m_rows').innerHTML=list.map(m=>`<tr><td><b>${esc(m.display_name)}</b></td><td><code>${esc(m.model_id)}</code></td><td><span class="badge">${esc(m.provider)}</span></td><td>${m.assigned_telegram_id?(''+esc(m.assigned_telegram_id)):'Все'}</td><td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td><td><button class="ghost" onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td></tr>`).join('');
+  const list=(await r.json()).models||[]; _MODELS_CACHE=list; document.getElementById('st_models').innerText=list.length;
+  document.getElementById('m_rows').innerHTML=list.map((m,i)=>`<tr><td><b>${esc(m.display_name)}</b></td><td><code>${esc(m.model_id)}</code></td><td><span class="badge">${esc(m.provider)}</span></td><td>${m.assigned_telegram_id?('ID '+esc(m.assigned_telegram_id)):'Все'}</td><td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td><td><button class="ghost" onclick="startEditModel(${i})">Изменить</button> <button class="ghost" onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td></tr>`).join('');
+}
+function startEditModel(idx){
+  const m=_MODELS_CACHE[idx]; if(!m)return;
+  document.getElementById('m_edit_id').value=m.id;
+  document.getElementById('m_name').value=m.display_name||'';
+  document.getElementById('m_id').value=m.model_id||'';
+  document.getElementById('m_prov').value=m.provider||'openrouter';
+  document.getElementById('m_tg').value=m.assigned_telegram_id||'';
+  document.getElementById('m_form_title').innerText='Изменить модель: '+(m.display_name||m.model_id);
+  document.getElementById('m_save_btn').innerText='✓ Сохранить';
+  document.getElementById('m_cancel_btn').style.display='inline-block';
+}
+function cancelEditModel(){
+  document.getElementById('m_edit_id').value='';
+  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; document.getElementById('m_tg').value='';
+  document.getElementById('m_form_title').innerText='+ Добавить или изменить модель';
+  document.getElementById('m_save_btn').innerText='+ Добавить';
+  document.getElementById('m_cancel_btn').style.display='none';
 }
 async function applyPreset(){
   const r=await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_telegram_id:document.getElementById('pr_tg').value})});
   const d=await r.json().catch(()=>({})); if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
   notify('Добавлено моделей: '+(d.added||0)); loadModels();
 }
-async function addModel(){
+async function saveModel(){
+  const editId=document.getElementById('m_edit_id').value.trim();
   const mid=document.getElementById('m_id').value.trim(); if(!mid){notify('✕ Введите ID модели!',true);return;}
-  const r=await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify({display_name:document.getElementById('m_name').value,model_id:mid,provider:document.getElementById('m_prov').value,assigned_telegram_id:document.getElementById('m_tg').value})});
-  if(!r.ok){notify('✕ Ошибка добавления',true);return;}
-  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; notify('✓ Модель добавлена!'); loadModels();
+  const payload={display_name:document.getElementById('m_name').value,model_id:mid,provider:document.getElementById('m_prov').value,assigned_telegram_id:document.getElementById('m_tg').value};
+  const r=editId
+    ? await fetch('/admin/models/'+editId,{method:'PATCH',headers:H(),body:JSON.stringify(payload)})
+    : await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify(payload)});
+  if(!r.ok){notify('✕ Ошибка сохранения модели',true);return;}
+  cancelEditModel(); notify(editId?'✓ Модель обновлена!':'✓ Модель добавлена!'); loadModels();
 }
 async function toggleM(id,st){await fetch('/admin/models/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadModels();}
 async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()});notify('Удалена');loadModels();}
