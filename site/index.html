@@ -3,112 +3,292 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>RenikAI — Модульный ИИ-ассистент нового поколения</title>
+  <title>RenikAI — Модульный ИИ-кокпит для Windows</title>
   <style>
     :root {
-      --bg: #070a11;
-      --card: rgba(15, 21, 34, 0.86);
-      --border: rgba(255, 255, 255, 0.09);
-      --text: #e6eef8;
-      --muted: #8ea0b8;
+      --bg: #010103;
+      --card: rgba(11, 16, 28, 0.80);
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #eaf2ff;
+      --muted: #8aa0bc;
+      --neon: #00f0ff;
       --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.16);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: Inter, "Segoe UI", system-ui, sans-serif;
-      background: radial-gradient(circle at 50% -10%, rgba(56,189,248,0.14), transparent 52%), var(--bg);
+      background: radial-gradient(ellipse at 50% -10%, rgba(0,240,255,0.11), transparent 52%), var(--bg);
       color: var(--text);
       line-height: 1.55;
+      overflow-x: hidden;
     }
-    .container { max-width: 980px; margin: 0 auto; padding: 48px 20px 64px; }
+    #bgCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+    .hud-corner { position: fixed; width: 46px; height: 46px; pointer-events: none; z-index: 1; opacity: .45; }
+    .hud-tl { top: 14px; left: 14px; border-top: 2px solid var(--neon); border-left: 2px solid var(--neon); border-top-left-radius: 10px; animation: pulseHud 4s ease-in-out infinite; }
+    .hud-tr { top: 14px; right: 14px; border-top: 2px solid var(--neon); border-right: 2px solid var(--neon); border-top-right-radius: 10px; animation: pulseHud 4s ease-in-out infinite 1s; }
+    .hud-bl { bottom: 14px; left: 14px; border-bottom: 2px solid var(--neon); border-left: 2px solid var(--neon); border-bottom-left-radius: 10px; animation: pulseHud 4s ease-in-out infinite 2s; }
+    .hud-br { bottom: 14px; right: 14px; border-bottom: 2px solid var(--neon); border-right: 2px solid var(--neon); border-bottom-right-radius: 10px; animation: pulseHud 4s ease-in-out infinite 3s; }
+    @keyframes pulseHud { 0%,100% { opacity: .28; transform: scale(1); } 50% { opacity: .78; transform: scale(1.04); } }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+    @keyframes orbPulse { 0%,100% { box-shadow: 0 0 22px rgba(0,240,255,.45); } 50% { box-shadow: 0 0 38px rgba(0,240,255,.85); } }
+
+    .container { position: relative; z-index: 2; max-width: 1040px; margin: 0 auto; padding: 28px 22px 64px; }
+    .nav {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      margin-bottom: 36px; padding: 12px 18px; border-radius: 16px;
+      background: rgba(10, 14, 24, 0.78); border: 1px solid var(--border); backdrop-filter: blur(18px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .orb { width: 28px; height: 28px; border-radius: 9px; background: radial-gradient(circle at 35% 35%, #7ff9ff, #00b7ff 60%, #0b2a4a); animation: orbPulse 3s ease-in-out infinite; }
+    .langs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .lang-btn {
+      background: rgba(255,255,255,0.04); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 9px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; transition: .15s;
+    }
+    .lang-btn:hover { color: var(--text); border-color: rgba(0,240,255,.35); }
+    .lang-btn.active { background: rgba(0,240,255,.15); color: #e6fbff; border-color: var(--neon); }
+
+    .hero { animation: fadeUp .55s ease; }
     .pill {
       display: inline-flex; align-items: center; gap: 8px;
-      background: var(--accent-soft); color: #bae6fd;
-      border: 1px solid rgba(56,189,248,0.35); border-radius: 999px;
-      padding: 5px 14px; font-size: 12.5px; font-weight: 600;
+      background: rgba(0, 240, 255, 0.11); color: #a5f3fc;
+      border: 1px solid rgba(0, 240, 255, 0.35); border-radius: 999px;
+      padding: 6px 14px; font-size: 12.5px; font-weight: 600;
     }
-    h1 { font-size: clamp(32px, 5vw, 48px); margin: 18px 0 12px; letter-spacing: -0.02em; }
-    .lead { color: var(--muted); font-size: 17px; max-width: 680px; margin-bottom: 28px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 36px; }
+    h1 { font-size: clamp(30px, 5vw, 48px); margin: 18px 0 14px; letter-spacing: -0.025em; line-height: 1.12; }
+    .lead { color: var(--muted); font-size: 16.5px; max-width: 720px; margin-bottom: 28px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
     .btn {
       display: inline-flex; align-items: center; gap: 10px;
-      padding: 13px 22px; border-radius: 12px; font-weight: 700; font-size: 15px;
-      text-decoration: none; cursor: pointer; transition: 0.18s ease;
+      padding: 13px 22px; border-radius: 12px; font-weight: 700; font-size: 14.5px;
+      text-decoration: none; cursor: pointer; transition: .18s ease;
     }
-    .btn-primary {
-      background: rgba(56,189,248,0.20); color: #f0f9ff;
-      border: 1px solid rgba(56,189,248,0.65);
-    }
-    .btn-primary:hover { background: rgba(56,189,248,0.30); transform: translateY(-1px); }
-    .btn-ghost {
-      background: rgba(255,255,255,0.04); color: var(--text);
-      border: 1px solid var(--border);
-    }
-    .btn-ghost:hover { background: rgba(255,255,255,0.09); }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 24px; }
+    .btn-primary { background: rgba(0,240,255,0.16); color: #f0f9ff; border: 1px solid rgba(0,240,255,0.55); box-shadow: 0 0 24px rgba(0,240,255,.14); }
+    .btn-primary:hover { background: rgba(0,240,255,0.28); transform: translateY(-2px); box-shadow: 0 0 34px rgba(0,240,255,.28); }
+    .btn-ghost { background: rgba(255,255,255,0.04); color: var(--text); border: 1px solid var(--border); }
+    .btn-ghost:hover { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,.2); transform: translateY(-1px); }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-top: 28px; }
     .card {
-      background: var(--card); border: 1px solid var(--border);
-      border-radius: 16px; padding: 20px;
+      position: relative; overflow: hidden;
+      background: var(--card); border: 1px solid var(--border); backdrop-filter: blur(16px);
+      border-radius: 16px; padding: 20px; transition: .2s ease;
     }
+    .card:hover { border-color: rgba(0,240,255,.38); transform: translateY(-3px); box-shadow: 0 12px 32px rgba(0,0,0,.5); }
     .card h3 { margin: 0 0 8px; font-size: 16px; color: #f8fafc; }
-    .card p { margin: 0; color: var(--muted); font-size: 14px; }
-    code {
-      font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px;
-      background: rgba(255,255,255,0.06); padding: 2px 7px; border-radius: 6px;
-    }
-    footer { margin-top: 48px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 20px; }
+    .card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: rgba(255,255,255,0.07); padding: 2px 6px; border-radius: 6px; color: #7ff9ff; }
+    footer { margin-top: 48px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--border); padding-top: 20px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
   </style>
 </head>
 <body>
+  <canvas id="bgCanvas"></canvas>
+  <div class="hud-corner hud-tl"></div><div class="hud-corner hud-tr"></div>
+  <div class="hud-corner hud-bl"></div><div class="hud-corner hud-br"></div>
+
   <div class="container">
-    <span class="pill" id="verPill">RenikAI Windows · Поиск последнего релиза...</span>
-    <h1>Интеллектуальный ИИ-кокпит для Windows</h1>
-    <p class="lead">
-      Единый десктопный центр: Antigravity-режимы, долгосрочная память, локальные и облачные модели,
-      глубокий веб-поиск, голосовой режим и защищённые автообновления с подписью Ed25519.
-    </p>
-    <div class="actions">
-      <a class="btn btn-primary" id="dlBtn" href="https://github.com/a17038048-bot/RenikAI/releases/latest">Скачать RenikAI_Setup.exe</a>
-      <a class="btn btn-ghost" id="tgBtn" href="https://t.me/Renikaibot">Войти через @Renikaibot</a>
-    </div>
-    <div id="metaBox" style="color:var(--muted);font-size:13px;margin-bottom:24px">
-      Требуется Windows 10/11 (x64) · Первичный установщик распространяется через GitHub Releases, обновления проверяются через SHA-256 и Ed25519.
-    </div>
+    <nav class="nav">
+      <div class="brand"><div class="orb"></div><span>RenikAI</span></div>
+      <div class="langs">
+        <button class="lang-btn" onclick="setLang('uk',this)">🇺🇦 Українська</button>
+        <button class="lang-btn active" onclick="setLang('ru',this)">🇷🇺 Русский</button>
+        <button class="lang-btn" onclick="setLang('en',this)">🇬🇧 English</button>
+        <button class="lang-btn" onclick="setLang('tr',this)">🇹🇷 Türkçe</button>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <span class="pill" id="verPill" data-i18n="pill">RenikAI Windows · Поиск последнего релиза...</span>
+      <h1 data-i18n="title">Модульный ИИ-кокпит для Windows</h1>
+      <p class="lead" data-i18n="lead">
+        Единое рабочее пространство для облачных и локальных моделей: режимы агента, долгосрочная память, экономия токенов, подключение программ ПК, вход через @Renikaibot и защищённые автообновления.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" id="dlBtn" href="https://github.com/a17038048-bot/RenikAI/releases/latest" data-i18n="dl">Скачать RenikAI_Setup.exe</a>
+        <a class="btn btn-ghost" id="tgBtn" href="https://t.me/Renikaibot" target="_blank" rel="noopener" data-i18n="tg">Войти через @Renikaibot</a>
+      </div>
+      <div id="metaBox" style="color:var(--muted);font-size:13px" data-i18n="meta">
+        Windows 10/11 (x64) · Прямой установщик с GitHub Releases · Подпись обновлений Ed25519 + SHA-256
+      </div>
+    </section>
+
     <div class="grid">
       <div class="card">
-        <h3>Мастер-ключ под защитой</h3>
-        <p>В программе используется только ваш персональный виртуальный ключ <code>sk-renik-...</code>. Реальные ключи провайдеров не покидают сервер.</p>
+        <h3 data-i18n="c1t">🤖 Режимы агента и Конструктор ИИ</h3>
+        <p data-i18n="c1d">Билд, План, Грилинг, Глубокий веб-поиск, Мульти-агент и Авто, а также ползунок усилия рассуждений (от Выкл до Макс) и конструктор системных правил.</p>
       </div>
       <div class="card">
-        <h3>Проверенные автообновления</h3>
-        <p>Модуль <code>updater.exe</code> проверяет TLS SPKI pin, SHA-256 контрольную сумму и криптографическую подпись Ed25519 перед заменой файлов.</p>
+        <h3 data-i18n="c2t">🧠 Долгосрочная память и экономия токенов</h3>
+        <p data-i18n="c2d">RenikAI запоминает факты и стиль работы, сжимает историю диалога (Token Saver) и умеет улучшать ваш черновик промпта в 1 клик перед отправкой.</p>
       </div>
       <div class="card">
-        <h3>Конструктор ИИ и режимы</h3>
-        <p>Билд, План, Грилинг, Глубокий поиск и Мульти-агент, а также автопереключение моделей при лимитах и экономия токенов.</p>
+        <h3 data-i18n="c3t">🔌 Подключение программ и лимиты</h3>
+        <p data-i18n="c3d">Интеграция с Antigravity, Ollama, LM Studio, ZCode, WorkBuddy и ИИшко. Отслеживание квот в реальном времени и авто-переключение моделей при исчерпании лимитов.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="c4t">🛡️ Облачный шлюз и @Renikaibot</h3>
+        <p data-i18n="c4d">Мастер-ключи провайдеров хранятся строго на сервере с авто-балансировкой. Вход в программу через @Renikaibot без ручного ввода ключей и паролей.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="c5t">🔄 Защищённые автообновления</h3>
+        <p data-i18n="c5d">Отдельный модуль <code>updater.exe</code> проверяет TLS SPKI pin, контрольную сумму SHA-256 и цифровую подпись Ed25519 перед обновлением файлов.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="c6t">🎙️ Голос, скриншоты и темы</h3>
+        <p data-i18n="c6d">Голосовой ввод и озвучка, захват области экрана/окна для анализа, плавающий 3D-аватар и темы Obsidian Liquid Glass, Dracula, Catppuccin, Nord и другие.</p>
       </div>
     </div>
-    <footer>RenikAI Desktop · Cloudflare Pages + GitHub Releases + FastAPI Gateway</footer>
+
+    <footer>
+      <span>RenikAI Desktop · Cloudflare Pages + GitHub Releases + FastAPI Gateway</span>
+      <span id="footRight">Telegram: @Renikaibot</span>
+    </footer>
   </div>
+
   <script>
-    // Замените OWNER/REPO на ваш публичный репозиторий с первичным установщиком
+    const I18N = {
+      ru: {
+        pill: "RenikAI Windows · Поиск последнего релиза...",
+        title: "Модульный ИИ-кокпит для Windows",
+        lead: "Единое рабочее пространство для облачных и локальных моделей: режимы агента, долгосрочная память, экономия токенов, подключение программ ПК, вход через @Renikaibot и защищённые автообновления.",
+        dl: "Скачать RenikAI_Setup.exe",
+        tg: "Войти через @Renikaibot",
+        meta: "Windows 10/11 (x64) · Прямой установщик с GitHub Releases · Подпись обновлений Ed25519 + SHA-256",
+        c1t: "🤖 Режимы агента и Конструктор ИИ",
+        c1d: "Билд, План, Грилинг, Глубокий веб-поиск, Мульти-агент и Авто, а также ползунок усилия рассуждений (от Выкл до Макс) и конструктор системных правил.",
+        c2t: "🧠 Долгосрочная память и экономия токенов",
+        c2d: "RenikAI запоминает факты и стиль работы, сжимает историю диалога (Token Saver) и умеет улучшать ваш черновик промпта в 1 клик перед отправкой.",
+        c3t: "🔌 Подключение программ и лимиты",
+        c3d: "Интеграция с Antigravity, Ollama, LM Studio, ZCode, WorkBuddy и ИИшко. Отслеживание квот в реальном времени и авто-переключение моделей при исчерпании лимитов.",
+        c4t: "🛡️ Облачный шлюз и @Renikaibot",
+        c4d: "Мастер-ключи провайдеров хранятся строго на сервере с авто-балансировкой. Вход в программу через @Renikaibot без ручного ввода ключей и паролей.",
+        c5t: "🔄 Защищённые автообновления",
+        c5d: "Отдельный модуль updater.exe проверяет TLS SPKI pin, контрольную сумму SHA-256 и цифровую подпись Ed25519 перед обновлением файлов.",
+        c6t: "🎙️ Голос, скриншоты и темы",
+        c6d: "Голосовой ввод и озвучка, захват области экрана/окна для анализа, плавающий 3D-аватар и темы Obsidian Liquid Glass, Dracula, Catppuccin, Nord и другие."
+      },
+      uk: {
+        pill: "RenikAI Windows · Пошук останнього релізу...",
+        title: "Модульний ШІ-кокпіт для Windows",
+        lead: "Єдиний робочий простір для хмарних і локальних моделей: режими агента, довготривала пам'ять, економія токенів, підключення програм ПК, вхід через @Renikaibot та захищені автооновлення.",
+        dl: "Завантажити RenikAI_Setup.exe",
+        tg: "Увійти через @Renikaibot",
+        meta: "Windows 10/11 (x64) · Прямий інсталятор з GitHub Releases · Підпис оновлень Ed25519 + SHA-256",
+        c1t: "🤖 Режими агента та Конструктор ШІ",
+        c1d: "Білд, План, Грилінг, Глибокий веб-пошук, Мульті-агент та Авто, а також регулятор зусиль міркувань (від Вимк до Макс) і конструктор системних правил.",
+        c2t: "🧠 Довготривала пам'ять та економія токенів",
+        c2d: "RenikAI запам'ятовує факти й стиль роботи, стискає історію діалогу (Token Saver) та покращує чернетку вашого промпта в 1 клік перед відправкою.",
+        c3t: "🔌 Підключення програм і ліміти",
+        c3d: "Інтеграція з Antigravity, Ollama, LM Studio, ZCode, WorkBuddy та ІІшко. Відстеження квот у реальному часі та автоперемикання моделей при вичерпанні лімітів.",
+        c4t: "🛡️ Хмарний шлюз і @Renikaibot",
+        c4d: "Майстер-ключі провайдерів зберігаються суворо на сервері з автобалансуванням. Вхід у програму через @Renikaibot без ручного введення ключів і паролів.",
+        c5t: "🔄 Захищені автооновлення",
+        c5d: "Окремий модуль updater.exe перевіряє TLS SPKI pin, контрольну суму SHA-256 та цифровий підпис Ed25519 перед заміною файлів.",
+        c6t: "🎙️ Голос, скріншоти та теми",
+        c6d: "Голосове введення й озвучення, захоплення області екрана/вікна для аналізу, плаваючий 3D-аватар і теми Obsidian Liquid Glass, Dracula, Catppuccin, Nord та інші."
+      },
+      en: {
+        pill: "RenikAI Windows · Checking latest release...",
+        title: "Modular AI Cockpit for Windows",
+        lead: "A unified workspace for cloud and local AI models: agent modes, long-term memory, token saving, local app integrations, @Renikaibot sign-in, and cryptographically signed auto-updates.",
+        dl: "Download RenikAI_Setup.exe",
+        tg: "Sign in via @Renikaibot",
+        meta: "Windows 10/11 (x64) · Direct GitHub Releases installer · Ed25519 + SHA-256 verified updates",
+        c1t: "🤖 Agent Modes & AI Constructor",
+        c1d: "Build, Plan, Grilling, Deep Search, Multi-agent, and Auto modes with adjustable reasoning effort (Off to Max) and custom system rules.",
+        c2t: "🧠 Long-Term Memory & Token Saver",
+        c2d: "Remembers your preferences and project facts, compacts conversation context automatically, and upgrades your draft prompts with 1 click.",
+        c3t: "🔌 App Integrations & Quota Tracking",
+        c3d: "Connects Antigravity, Ollama, LM Studio, ZCode, WorkBuddy, and IISHKO IDE. Live limit monitoring with automatic model failover.",
+        c4t: "🛡️ Cloud Gateway & @Renikaibot",
+        c4d: "Master provider keys stay safely on the server with automatic load balancing. Seamless sign-in through @Renikaibot without sharing raw keys.",
+        c5t: "🔄 Hardened Auto-Updater",
+        c5d: "Standalone updater.exe verifies TLS SPKI pinning, SHA-256 checksums, and Ed25519 signatures before atomic file replacement.",
+        c6t: "🎙️ Voice, Screenshots & Themes",
+        c6d: "Voice input and TTS, region/window screenshot capture, floating 3D orb avatar, and Obsidian Liquid Glass, Dracula, Catppuccin, Nord themes."
+      },
+      tr: {
+        pill: "RenikAI Windows · Son sürüm kontrol ediliyor...",
+        title: "Windows için Modüler Yapay Zeka Kokpiti",
+        lead: "Bulut ve yerel modeller için birleşik çalışma alanı: ajan modları, uzun süreli bellek, token tasarrufu, PC program bağlantıları, @Renikaibot ile giriş ve imzalı otomatik güncellemeler.",
+        dl: "RenikAI_Setup.exe İndir",
+        tg: "@Renikaibot ile Giriş Yap",
+        meta: "Windows 10/11 (x64) · GitHub Releases kurulumu · Ed25519 + SHA-256 doğrulamalı güncellemeler",
+        c1t: "🤖 Ajan Modları ve YZ Oluşturucu",
+        c1d: "Build, Plan, Grilling, Derin Arama, Çoklu Ajan ve Otomatik modlar; ayarlanabilir akıl yürütme seviyesi ve özel sistem kuralları.",
+        c2t: "🧠 Uzun Süreli Bellek ve Token Tasarrufu",
+        c2d: "Çalışma tarzınızı ve bilgileri hatırlar, sohbet geçmişini sıkıştırır ve taslak istemlerinizi tek tıkla geliştirir.",
+        c3t: "🔌 Program Bağlantıları ve Limitler",
+        c3d: "Antigravity, Ollama, LM Studio, ZCode, WorkBuddy ve IISHKO IDE entegrasyonu. Gerçek zamanlı kota takibi ve otomatik model geçişi.",
+        c4t: "🛡️ Bulut Ağ Geçidi ve @Renikaibot",
+        c4d: "Ana API anahtarları otomatik yük dengeleme ile sunucuda güvende tutulur. @Renikaibot üzerinden şifresiz ve kolay giriş.",
+        c5t: "🔄 Güvenli Otomatik Güncelleyici",
+        c5d: "Bağımsız updater.exe modülü dosyaları değiştirmeden önce TLS SPKI pin, SHA-256 ve Ed25519 imzasını doğrular.",
+        c6t: "🎙️ Ses, Ekran Görüntüsü ve Temalar",
+        c6d: "Sesli giriş ve okuma, ekran/pencere yakalama, 3D avatar ve Obsidian Liquid Glass, Dracula, Catppuccin, Nord temaları."
+      }
+    };
+
+    function setLang(lang, btn) {
+      const dict = I18N[lang] || I18N.ru;
+      document.documentElement.lang = lang;
+      localStorage.setItem("renik_site_lang", lang);
+      document.querySelectorAll(".lang-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const k = el.getAttribute("data-i18n");
+        if (dict[k]) el.textContent = dict[k];
+      });
+    }
+
+    const saved = localStorage.getItem("renik_site_lang") || (navigator.language || "ru").slice(0, 2);
+    const initLang = I18N[saved] ? saved : "ru";
+    const initBtn = Array.from(document.querySelectorAll(".lang-btn")).find(b => b.getAttribute("onclick").includes("'" + initLang + "'"));
+    setLang(initLang, initBtn);
+
     const GITHUB_REPO = "a17038048-bot/RenikAI";
     (async () => {
-      if (GITHUB_REPO === "OWNER/REPO") return;
       try {
         const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
         if (!res.ok) return;
         const rel = await res.json();
         const exe = (rel.assets || []).find(a => /RenikAI_Setup_.*\.exe$/i.test(a.name));
-        document.getElementById("verPill").textContent = `Последний релиз: ${rel.tag_name}`;
+        document.getElementById("verPill").textContent = `Release: ${rel.tag_name}`;
         if (exe) {
           const btn = document.getElementById("dlBtn");
           btn.href = exe.browser_download_url;
-          btn.textContent = `Скачать ${exe.name} (${(exe.size / 1048576).toFixed(1)} МБ)`;
+          btn.textContent = `${exe.name} (${(exe.size / 1048576).toFixed(1)} MB)`;
         }
       } catch (_) {}
+    })();
+
+    (() => {
+      const c = document.getElementById("bgCanvas"), x = c.getContext("2d");
+      let w, h, mx = -999, my = -999;
+      const pts = Array.from({length: 52}, () => ({x: Math.random(), y: Math.random(), vx: (Math.random() - .5) * .0004, vy: (Math.random() - .5) * .0004, r: 1.3 + Math.random() * 1.8}));
+      const rs = () => { w = c.width = innerWidth; h = c.height = innerHeight; };
+      addEventListener("resize", rs); rs();
+      addEventListener("mousemove", e => { mx = e.clientX; my = e.clientY; });
+      function draw() {
+        x.clearRect(0, 0, w, h);
+        for (const p of pts) {
+          p.x += p.vx; p.y += p.vy;
+          if (p.x < 0 || p.x > 1) p.vx *= -1;
+          if (p.y < 0 || p.y > 1) p.vy *= -1;
+          const px = p.x * w, py = p.y * h, dm = Math.hypot(px - mx, py - my);
+          x.beginPath(); x.arc(px, py, dm < 160 ? p.r * 1.8 : p.r, 0, 6.283);
+          x.fillStyle = dm < 160 ? "rgba(0,240,255,.78)" : "rgba(56,189,248,.34)";
+          x.fill();
+          if (dm < 190) { x.beginPath(); x.moveTo(px, py); x.lineTo(mx, my); x.strokeStyle = `rgba(0,240,255,${(1 - dm / 190) * .28})`; x.stroke(); }
+        }
+        for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+          const ax = pts[i].x * w, ay = pts[i].y * h, bx = pts[j].x * w, by = pts[j].y * h, d = Math.hypot(ax - bx, ay - by);
+          if (d < 140) { x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.strokeStyle = `rgba(56,189,248,${(1 - d / 140) * .14})`; x.stroke(); }
+        }
+        requestAnimationFrame(draw);
+      }
+      draw();
     })();
   </script>
 </body>
