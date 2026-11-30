@@ -1021,6 +1021,12 @@ async def admin_toggle_key(prefix: str, request: Request, _admin: None = Depends
     return {"updated": updated}
 
 
+@app.delete("/admin/keys/{prefix}")
+async def admin_delete_key(prefix: str, _admin: None = Depends(require_admin)):
+    await db.delete_key(prefix)
+    return {"ok": True}
+
+
 @app.get("/admin/provider-keys")
 async def admin_list_provider_keys(_admin: None = Depends(require_admin)):
     return {"provider_keys": await db.list_provider_keys(), "providers": PROVIDER_BASE_URLS}

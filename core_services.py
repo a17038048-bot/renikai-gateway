@@ -381,6 +381,14 @@ class SupabaseRestClient:
             rows = r.json()
         return len(rows or [])
 
+    async def delete_key(self, key_prefix_or_hash: str) -> None:
+        col = "key_hash" if len(key_prefix_or_hash) == 64 else "key_prefix"
+        val = key_prefix_or_hash.strip()
+        url = f"{self.base_url}/rest/v1/virtual_keys?{col}=eq.{val}"
+        async with self._client() as cli:
+            r = await cli.delete(url, headers=self._headers())
+            r.raise_for_status()
+
     async def set_user_rank(self, key_prefix_or_hash: str, rank: str) -> Dict[str, Any]:
         spec = RANKS_CONFIG.get(str(rank or "user").lower(), RANKS_CONFIG["user"])
         col = "key_hash" if len(key_prefix_or_hash) == 64 else "key_prefix"
@@ -750,7 +758,30 @@ class SupabaseRestClient:
             return None
 
     async def get_or_issue_user_token(self, telegram_id: int, username: str = "", first_name: str = "") -> Tuple[str, VirtualKeyRecord]:
-        """Issue a fresh personal access token for a Telegram user (revoking nothing, or creating if missing)."""
+        """Rotate token in-place for existing Telegram user (preventing duplicate rows), or create if new."""
+        existing = await self.get_user_by_telegram_id(int(telegram_id))
+        if existing and existing.get("key_prefix"):
+            raw = generate_virtual_key()
+            kh = hash_virtual_key(raw)
+            kp = key_display_prefix(raw)
+            label = f"@{username}" if username else (first_name or existing.get("label") or f"tg_{telegram_id}")
+            async with self._client() as cli:
+                r = await cli.patch(
+                    f"{self.base_url}/rest/v1/virtual_keys?telegram_id=eq.{int(telegram_id)}",
+                    headers=self._headers({"Prefer": "return=representation"}),
+                    json={"key_hash": kh, "key_prefix": kp, "label": label[:80]},
+                )
+                r.raise_for_status()
+            rec = VirtualKeyRecord(
+                key_hash=kh,
+                key_prefix=kp,
+                label=label[:80],
+                telegram_id=int(telegram_id),
+                rpm_limit=int(existing.get("rpm_limit") or 30),
+                tpm_limit=int(existing.get("tpm_limit") or 60000),
+                daily_tokens=int(existing.get("daily_tokens") or 250000),
+            )
+            return raw, rec
         label = f"@{username}" if username else (first_name or f"tg_{telegram_id}")
         return await self.create_key(
             label=label,
