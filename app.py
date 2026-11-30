@@ -86,6 +86,7 @@ MAINTENANCE_STATE: Dict[str, Any] = {
 }
 CHAT_MESSAGES: List[Dict[str, Any]] = []
 ADMIN_TG_SESSIONS: Dict[str, Dict[str, Any]] = {}
+_TG_SUPPORT_WAIT: set[int] = set()
 
 
 def _record_chat_msg(tg_id: int, username: str, text: str, direction: str = "in") -> None:
@@ -124,16 +125,16 @@ def _tg_menu_markup() -> Dict[str, Any]:
     return {
         "inline_keyboard": [
             [
-                {"text": "👤 Профиль и лимиты", "callback_data": "act:status"},
-                {"text": "🔑 Код входа (ПК)", "callback_data": "act:login"},
+                {"text": "◈ Профиль и лимиты", "callback_data": "act:status"},
+                {"text": "⚿ Код входа (ПК)", "callback_data": "act:login"},
             ],
             [
-                {"text": "🤖 Модели и ключи", "callback_data": "act:mykey"},
-                {"text": "🔄 Обновления", "callback_data": "act:update"},
+                {"text": "◎ Модели и ключи", "callback_data": "act:mykey"},
+                {"text": "↻ Обновления", "callback_data": "act:update"},
             ],
             [
-                {"text": "🌐 Сайт и Админка", "callback_data": "act:panel"},
-                {"text": "💬 Написать админу", "callback_data": "act:support"},
+                {"text": "▤ Сайт и Админка", "callback_data": "act:panel"},
+                {"text": "◇ Написать админу", "callback_data": "act:support"},
             ],
         ]
     }
@@ -346,13 +347,13 @@ async def _tg_handle_action(
         )
 
     elif action == "support":
+        _TG_SUPPORT_WAIT.add(int(tg_id))
         await _tg_send(
             cli,
             chat_id,
-            "<b>💬 Поддержка RenikAI</b>\n\n"
-            "• Для входа в программу на новом ПК нажмите <b>🔑 Код входа (ПК)</b> или отправьте /login\n"
-            "• Ваш Telegram ID для выдачи персональных ключей: <code>" + str(tg_id) + "</code>\n"
-            "• Сайт проекта: https://renikai-gateway.pages.dev",
+            "<b>◇ Обращение к администратору</b>\n\n"
+            "Напишите ваше сообщение следующим текстом — оно сразу попадёт в админ-панель.\n"
+            f"Ваш Telegram ID: <code>{tg_id}</code>",
             reply_markup=menu,
         )
 
@@ -434,13 +435,54 @@ async def _telegram_bot_loop() -> None:
                         if mapped_act:
                             await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, mapped_act)
                             continue
-                        _record_chat_msg(int(tg_id), username or first_name, text, direction="in")
-                        await _tg_send(
-                            cli,
-                            int(chat_id),
-                            "💬 Ваше сообщение отправлено администратору RenikAI. Ожидайте ответа прямо здесь!",
-                            reply_markup=_tg_menu_markup(),
-                        )
+                        if int(tg_id) in _TG_SUPPORT_WAIT:
+                            _TG_SUPPORT_WAIT.discard(int(tg_id))
+                            _record_chat_msg(int(tg_id), username or first_name, text, direction="in")
+                            await _tg_send(
+                                cli,
+                                int(chat_id),
+                                "✓ Ваше сообщение отправлено администратору RenikAI. Ожидайте ответа прямо здесь.",
+                                reply_markup=_tg_menu_markup(),
+                            )
+                            continue
+
+                        # Route normal text directly to AI model
+                        rk = await _get_tg_rank(int(tg_id))
+                        if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rk):
+                            await _tg_send(cli, int(chat_id), str(MAINTENANCE_STATE.get("message") or "Ведутся технические работы."))
+                            continue
+                        default_rk = "owner" if int(tg_id) in OWNER_TELEGRAM_IDS else "user"
+                        user_row = await db.ensure_tg_user_registered(int(tg_id), username, first_name, default_rank=default_rk)
+                        d_lim = int(user_row.get("daily_tokens") or 0)
+                        d_used = int(user_row.get("tokens_used_day") or 0)
+                        if d_lim > 0 and d_used >= d_lim:
+                            await _tg_send(cli, int(chat_id), "✕ Дневной лимит токенов исчерпан.", reply_markup=_tg_menu_markup())
+                            continue
+                        candidates = await _resolve_upstream_candidates(int(tg_id))
+                        if not candidates:
+                            await _tg_send(cli, int(chat_id), "✕ Нет активных API-ключей. Добавьте ключ в админке /ui.", reply_markup=_tg_menu_markup())
+                            continue
+                        models = await db.resolve_models_for_user(int(tg_id))
+                        chosen_model = models[0]["id"] if models else "google/gemini-2.0-flash-exp:free"
+                        reply_text = ""
+                        for b_url, a_key in candidates:
+                            try:
+                                resp = await cli.post(
+                                    f"{b_url}/chat/completions",
+                                    headers={"Authorization": f"Bearer {a_key}", "Content-Type": "application/json"},
+                                    json={"model": chosen_model, "messages": [{"role": "user", "content": text}]},
+                                    timeout=45.0,
+                                )
+                                if resp.status_code < 400:
+                                    j = resp.json()
+                                    reply_text = str(((j.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                                    break
+                            except Exception:
+                                continue
+                        if reply_text:
+                            await _tg_send(cli, int(chat_id), reply_text[:4000])
+                        else:
+                            await _tg_send(cli, int(chat_id), "✕ Модель временно не ответила. Попробуйте позже.", reply_markup=_tg_menu_markup())
                         continue
                     parts = text.split(maxsplit=1)
                     cmd = parts[0].lower().split("@")[0].lstrip("/")
