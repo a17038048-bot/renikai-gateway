@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -84,6 +85,7 @@ MAINTENANCE_STATE: Dict[str, Any] = {
     "message": "🔧 Ведутся технические работы. Попробуйте чуть позже.",
 }
 CHAT_MESSAGES: List[Dict[str, Any]] = []
+ADMIN_TG_SESSIONS: Dict[str, Dict[str, Any]] = {}
 
 
 def _record_chat_msg(tg_id: int, username: str, text: str, direction: str = "in") -> None:
@@ -410,7 +412,33 @@ async def _telegram_bot_loop() -> None:
                             reply_markup=_tg_menu_markup(),
                         )
                         continue
-                    cmd = text.split()[0].lower().split("@")[0].lstrip("/")
+                    parts = text.split(maxsplit=1)
+                    cmd = parts[0].lower().split("@")[0].lstrip("/")
+                    arg = parts[1].strip() if len(parts) > 1 else ""
+                    if cmd == "start" and arg.startswith("admin_"):
+                        sid = arg[len("admin_"):].strip()
+                        sess = ADMIN_TG_SESSIONS.get(sid)
+                        if not sess or sess.get("expires_at", 0) < time.time():
+                            await _tg_send(cli, int(chat_id), "⏱️ Ссылка для входа устарела. Нажмите «Войти через @Renikaibot» ещё раз.")
+                            continue
+                        rk = await _get_tg_rank(int(tg_id))
+                        if rk not in ("owner", "admin"):
+                            sess["status"] = "denied"
+                            await _tg_send(cli, int(chat_id), f"⛔ Доступ запрещён! Ваш ранг: <b>{RANKS_CONFIG.get(rk, RANKS_CONFIG['user'])['title']}</b>. Нужен ранг Владелец или Админ.")
+                            continue
+                        sess["status"] = "approved"
+                        sess["telegram_id"] = int(tg_id)
+                        sess["username"] = username
+                        sess["rank_title"] = RANKS_CONFIG[rk]["title"]
+                        await _tg_send(
+                            cli,
+                            int(chat_id),
+                            f"✅ <b>Вход в RenikAI Control Center подтверждён!</b>\nПрофиль: <code>@{username or tg_id}</code> ({RANKS_CONFIG[rk]['title']})\n\nВозвращайтесь в браузер — панель откроется автоматически.",
+                            reply_markup=_tg_menu_markup(),
+                        )
+                        continue
+                    if cmd == "start" and arg == "login":
+                        cmd = "login"
                     await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, cmd)
             except asyncio.CancelledError:
                 break
@@ -699,6 +727,42 @@ async def updates_download(version: str, _key: VirtualKeyRecord = Depends(requir
             "X-Renik-Signature": rel["signature"],
         },
     )
+
+
+@app.post("/auth/admin/session/start")
+async def auth_admin_session_start(request: Request):
+    ip = _client_ip(request)
+    allowed, retry = auth_limiter.check_allowed(ip)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=f"Слишком много попыток. Подождите {retry} сек.")
+    now = time.time()
+    for k in [k for k, v in ADMIN_TG_SESSIONS.items() if v.get("expires_at", 0) < now]:
+        ADMIN_TG_SESSIONS.pop(k, None)
+    sid = secrets.token_urlsafe(16)
+    ADMIN_TG_SESSIONS[sid] = {"status": "pending", "expires_at": now + 300.0}
+    return {"ok": True, "sid": sid, "tg_url": f"https://t.me/Renikaibot?start=admin_{sid}"}
+
+
+@app.get("/auth/admin/session/poll")
+async def auth_admin_session_poll(sid: str):
+    sess = ADMIN_TG_SESSIONS.get(sid)
+    if not sess or sess.get("expires_at", 0) < time.time():
+        ADMIN_TG_SESSIONS.pop(sid, None)
+        return {"status": "expired"}
+    st = sess.get("status", "pending")
+    if st == "approved":
+        ADMIN_TG_SESSIONS.pop(sid, None)
+        return {
+            "status": "approved",
+            "admin_secret": ADMIN_SECRET,
+            "telegram_id": sess.get("telegram_id"),
+            "username": sess.get("username", ""),
+            "rank_title": sess.get("rank_title", "Администратор"),
+        }
+    if st == "denied":
+        ADMIN_TG_SESSIONS.pop(sid, None)
+        return {"status": "denied"}
+    return {"status": "pending"}
 
 
 @app.post("/auth/admin/telegram")

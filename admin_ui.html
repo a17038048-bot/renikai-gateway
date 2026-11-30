@@ -43,10 +43,11 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
   <div class="login-card">
     <div class="row" style="margin-bottom:14px"><div class="orb"></div><div><h1>RenikAI Control Center</h1><div class="brand-sub">Вход только для Владельца и Админов</div></div></div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px">
-      <a class="btn-link" href="https://t.me/Renikaibot?start=login" target="_blank" rel="noopener" style="width:100%">🤖 Открыть @Renikaibot (/login)</a>
+      <button type="button" onclick="startOneClickTgLogin()" style="width:100%">🤖 Войти через @Renikaibot (1 клик)</button>
+      <div style="font-size:11.5px;color:var(--mut);text-align:center">— или вручную по коду —</div>
       <input id="tgIdentity" placeholder="Ваш @username или Telegram ID">
       <input id="tgCode" placeholder="6-значный код из @Renikaibot" maxlength="12">
-      <button onclick="loginViaTelegram()">Войти через Telegram</button>
+      <button class="ghost" onclick="loginViaTelegram()">Войти по коду</button>
     </div>
     <div style="border-top:1px solid var(--border);padding-top:12px" class="row">
       <input id="adm" type="password" placeholder="Резервный ADMIN_SECRET" style="flex:1">
@@ -210,6 +211,33 @@ async function enterAdmin(secret,info){
   await refreshAll();
 }
 function logoutAdmin(){ADMIN_TOK='';sessionStorage.removeItem('renik_admin_tok');document.getElementById('adminBody').classList.remove('active');document.getElementById('loginCard').style.display='flex';}
+let _pollTimer=null;
+async function startOneClickTgLogin(){
+  if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}
+  const st=document.getElementById('status');
+  st.innerText='⏳ Создаём сессию входа...';
+  const r=await fetch('/auth/admin/session/start',{method:'POST'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.sid){st.innerText='❌ '+(d.detail||'Ошибка запуска');return;}
+  window.open(d.tg_url,'_blank','noopener');
+  st.innerHTML='📲 Откройте Telegram и нажмите <b>Start / Запустить</b> в @Renikaibot...';
+  _pollTimer=setInterval(async()=>{
+    try{
+      const pr=await fetch('/auth/admin/session/poll?sid='+encodeURIComponent(d.sid));
+      const pd=await pr.json().catch(()=>({}));
+      if(pd.status==='approved'){
+        clearInterval(_pollTimer); _pollTimer=null;
+        await enterAdmin(pd.admin_secret,pd.rank_title+': @'+(pd.username||pd.telegram_id));
+      }else if(pd.status==='denied'){
+        clearInterval(_pollTimer); _pollTimer=null;
+        st.innerText='⛔ Доступ запрещён! Нужен ранг Владелец или Админ.';
+      }else if(pd.status==='expired'){
+        clearInterval(_pollTimer); _pollTimer=null;
+        st.innerText='⏱️ Время ожидания истекло. Нажмите кнопку ещё раз.';
+      }
+    }catch(_){}
+  },1500);
+}
 async function loginViaTelegram(){
   const identity=document.getElementById('tgIdentity').value.trim(), code=document.getElementById('tgCode').value.trim();
   if(!identity||!code){document.getElementById('status').innerText='❌ Введите @username (или ID) и код';return;}
