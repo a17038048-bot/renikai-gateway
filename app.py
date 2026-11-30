@@ -180,6 +180,36 @@ async def _tg_send(
         pass
 
 
+async def _tg_send_photo(
+    cli: httpx.AsyncClient,
+    chat_id: int,
+    rank: str,
+    caption: str,
+    reply_markup: Optional[Dict[str, Any]] = None,
+) -> bool:
+    if not TELEGRAM_BOT_TOKEN:
+        return False
+    from pathlib import Path
+    import json as _json
+    rk = rank if rank in ("owner", "admin", "tester", "premium", "user") else "user"
+    img_path = Path(__file__).with_name("assets") / "ranks" / f"{rk}.jpg"
+    if not img_path.is_file():
+        return False
+    data: Dict[str, Any] = {"chat_id": str(chat_id), "caption": caption[:1024], "parse_mode": "HTML"}
+    if reply_markup:
+        data["reply_markup"] = _json.dumps(reply_markup)
+    try:
+        with img_path.open("rb") as f:
+            r = await cli.post(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto",
+                data=data,
+                files={"photo": (f"{rk}.jpg", f, "image/jpeg")},
+            )
+            return r.status_code < 400
+    except Exception:
+        return False
+
+
 async def _tg_handle_action(
     cli: httpx.AsyncClient,
     chat_id: int,
@@ -262,9 +292,7 @@ async def _tg_handle_action(
             models_preview = "\n".join(
                 f"  • <b>{m['name']}</b> — <code>{m['id']}</code>" for m in models[:10]
             ) or "  <i>Модели ещё не добавлены.</i>"
-            await _tg_send(
-                cli,
-                chat_id,
+            caption = (
                 f"<b>👤 Профиль RenikAI</b>\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
                 f"• Аккаунт: <code>@{username or first_name or tg_id}</code>\n"
@@ -272,9 +300,11 @@ async def _tg_handle_action(
                 f"• Ранг: <b>{rk_title}</b>\n"
                 f"• {quota_line}\n"
                 f"• Ключи: <b>{personal_keys}</b> личных · <b>{shared_keys}</b> общих\n\n"
-                f"<b>🤖 Доступные модели ({len(models)}):</b>\n{models_preview}",
-                reply_markup=menu,
+                f"<b>🤖 Доступные модели ({len(models)}):</b>\n{models_preview}"
             )
+            sent_photo = await _tg_send_photo(cli, chat_id, rank, caption, reply_markup=menu)
+            if not sent_photo:
+                await _tg_send(cli, chat_id, caption, reply_markup=menu)
         except Exception as exc:
             await _tg_send(cli, chat_id, f"❌ Ошибка загрузки профиля: {exc}", reply_markup=menu)
 
