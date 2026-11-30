@@ -972,4 +972,5 @@ async def admin_publish_release(request: Request, _admin: None = Depends(require
 
 @app.get("/ui", response_class=HTMLResponse)
 async def admin_ui():
-    return HTMLResponse(pathlib.Path(__file__).with_name("admin_ui.html").read_text(encoding="utf-8"))
+    from pathlib import Path
+    return HTMLResponse(Path(__file__).with_name("admin_ui.html").read_text(encoding="utf-8"))
