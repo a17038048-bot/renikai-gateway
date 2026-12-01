@@ -218,6 +218,7 @@ class ProviderKeyRecord:
     api_key: str
     assigned_telegram_id: Optional[int] = None
     assigned_username: str = ""
+    assigned_rank: str = ""
     is_active: bool = True
 
 
@@ -458,6 +459,12 @@ class SupabaseRestClient:
             raw_k = str(row.get("api_key") or "")
             row["api_key_masked"] = (raw_k[:10] + "..." + raw_k[-4:]) if len(raw_k) > 16 else "***"
             row.pop("api_key", None)
+            au = str(row.get("assigned_username") or "")
+            if au.startswith("rank:") and not row.get("assigned_telegram_id"):
+                row["assigned_rank"] = au[5:]
+                row["assigned_username"] = ""
+            else:
+                row["assigned_rank"] = ""
         return rows
 
     async def add_provider_key(
@@ -468,16 +475,19 @@ class SupabaseRestClient:
         base_url: str = "",
         assigned_telegram_id: Optional[int] = None,
         assigned_username: str = "",
+        assigned_rank: str = "",
     ) -> Dict[str, Any]:
         prov = str(provider or "openrouter").strip().lower()
         resolved_base = str(base_url or PROVIDER_BASE_URLS.get(prov) or PROVIDER_BASE_URLS["openrouter"]).strip().rstrip("/")
+        rk = str(assigned_rank or "").strip().lower()
+        stored_user = f"rank:{rk}" if (rk and assigned_telegram_id is None) else str(assigned_username or "").strip().lstrip("@")
         payload = {
             "label": str(label or prov)[:80],
             "provider": prov,
             "base_url": resolved_base,
             "api_key": str(api_key).strip(),
             "assigned_telegram_id": assigned_telegram_id,
-            "assigned_username": str(assigned_username or "").strip().lstrip("@"),
+            "assigned_username": stored_user,
             "is_active": True,
         }
         async with self._client() as cli:
@@ -508,8 +518,12 @@ class SupabaseRestClient:
             )
             r.raise_for_status()
 
-    async def resolve_provider_keys_for_user(self, telegram_id: Optional[int] = None) -> List[ProviderKeyRecord]:
-        """Return active provider keys: personal keys for telegram_id first, then shared pool (assigned_telegram_id IS NULL)."""
+    async def resolve_provider_keys_for_user(
+        self,
+        telegram_id: Optional[int] = None,
+        user_rank: str = "user",
+    ) -> List[ProviderKeyRecord]:
+        """Return active provider keys: personal -> rank-specific -> shared pool."""
         url = f"{self.base_url}/rest/v1/provider_keys?is_active=eq.true&select=*&order=created_at.asc"
         try:
             async with self._client() as cli:
@@ -521,8 +535,12 @@ class SupabaseRestClient:
             return []
 
         personal: List[ProviderKeyRecord] = []
+        by_rank: List[ProviderKeyRecord] = []
         shared: List[ProviderKeyRecord] = []
+        rk_target = str(user_rank or "user").strip().lower()
         for row in rows:
+            au = str(row.get("assigned_username") or "")
+            rk = au[5:].lower() if (au.startswith("rank:") and not row.get("assigned_telegram_id")) else ""
             rec = ProviderKeyRecord(
                 id=str(row["id"]),
                 label=str(row.get("label") or ""),
@@ -530,16 +548,19 @@ class SupabaseRestClient:
                 base_url=str(row.get("base_url") or PROVIDER_BASE_URLS["openrouter"]).rstrip("/"),
                 api_key=str(row.get("api_key") or "").strip(),
                 assigned_telegram_id=row.get("assigned_telegram_id"),
-                assigned_username=str(row.get("assigned_username") or ""),
+                assigned_username="" if rk else au,
+                assigned_rank=rk,
                 is_active=bool(row.get("is_active", True)),
             )
             if not rec.api_key:
                 continue
             if telegram_id is not None and rec.assigned_telegram_id == telegram_id:
                 personal.append(rec)
-            elif rec.assigned_telegram_id is None:
+            elif rk and rk == rk_target:
+                by_rank.append(rec)
+            elif rec.assigned_telegram_id is None and not rk:
                 shared.append(rec)
-        return personal + shared
+        return personal + by_rank + shared
 
     # ── Gateway Models & Presets ──
     async def list_models(self) -> List[Dict[str, Any]]:

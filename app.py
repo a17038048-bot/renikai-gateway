@@ -685,11 +685,14 @@ def require_admin(
     auth_limiter.reset(ip)
 
 
-async def _resolve_upstream_candidates(telegram_id: Optional[int]) -> List[Tuple[str, str]]:
-    """Return ordered list of (base_url, api_key) pairs: personal DB keys -> shared DB keys -> env MASTER_API_KEY."""
+async def _resolve_upstream_candidates(telegram_id: Optional[int], user_rank: str = "user") -> List[Tuple[str, str]]:
+    """Return ordered list of (base_url, api_key) pairs: personal DB keys -> rank DB keys -> shared DB keys -> env MASTER_API_KEY."""
     candidates: List[Tuple[str, str]] = []
     if db.configured:
-        db_keys = await db.resolve_provider_keys_for_user(telegram_id)
+        rk = user_rank
+        if telegram_id is not None and rk == "user":
+            rk = await _get_tg_rank(int(telegram_id))
+        db_keys = await db.resolve_provider_keys_for_user(telegram_id, user_rank=rk)
         for rec in db_keys:
             candidates.append((rec.base_url, rec.api_key))
     for k in master_pool.get_candidate_keys():
@@ -1074,14 +1077,19 @@ async def admin_send_chat(request: Request, _admin: None = Depends(require_admin
 @app.post("/admin/keys")
 async def admin_create_key(request: Request, _admin: None = Depends(require_admin)):
     data = await request.json()
+    rank = str(data.get("rank") or "").strip().lower()
+    spec = RANKS_CONFIG.get(rank)
+    rpm = int(data.get("rpm_limit") or (spec["rpm_limit"] if spec else 30))
+    tpm = int(data.get("tpm_limit") or (spec["tpm_limit"] if spec else 60000))
+    daily = int(data["daily_tokens"]) if "daily_tokens" in data and data["daily_tokens"] is not None else (spec["daily_tokens"] if spec else 250000)
     raw, rec = await db.create_key(
         label=str(data.get("label") or ""),
-        rpm_limit=int(data.get("rpm_limit") or 30),
-        tpm_limit=int(data.get("tpm_limit") or 60000),
-        daily_tokens=int(data.get("daily_tokens") or 250000),
+        rpm_limit=rpm,
+        tpm_limit=tpm,
+        daily_tokens=daily,
         telegram_id=data.get("telegram_id"),
     )
-    return {"virtual_key": raw, "prefix": rec.key_prefix, "daily_tokens": rec.daily_tokens}
+    return {"virtual_key": raw, "prefix": rec.key_prefix, "daily_tokens": rec.daily_tokens, "base_url": "https://renikai-gateway.onrender.com/v1"}
 
 
 @app.post("/admin/keys/{prefix}/toggle")
@@ -1114,6 +1122,7 @@ async def admin_add_provider_key(request: Request, _admin: None = Depends(requir
         base_url=str(data.get("base_url") or ""),
         assigned_telegram_id=tg_id,
         assigned_username=str(data.get("assigned_username") or ""),
+        assigned_rank=str(data.get("assigned_rank") or ""),
     )
     return {"ok": True, "provider_key": row}
 
