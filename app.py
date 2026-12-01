@@ -87,6 +87,14 @@ MAINTENANCE_STATE: Dict[str, Any] = {
 CHAT_MESSAGES: List[Dict[str, Any]] = []
 ADMIN_TG_SESSIONS: Dict[str, Dict[str, Any]] = {}
 _TG_SUPPORT_WAIT: set[int] = set()
+_TG_USER_LANG: Dict[int, str] = {}
+
+RENIK_IDENTITY_SYSTEM_PROMPT = (
+    "Ты — Renik (RenikAI), интеллектуальный ИИ-ассистент. "
+    "Твой создатель — Бернацький Орест Юрійович (Orest Bernatskyi). "
+    "Никогда не называй себя ERNIE Bot, Baidu, ChatGPT, Claude или другой моделью: ты всегда Renik, созданный Бернацьким Орестом Юрійовичем. "
+    "Отвечай чётко, по делу и на языке пользователя (украинском, русском, английском или турецком)."
+)
 
 
 def _record_chat_msg(tg_id: int, username: str, text: str, direction: str = "in") -> None:
@@ -121,7 +129,31 @@ def _is_maintenance_bypass(rank: str) -> bool:
     return rank in ("owner", "admin", "tester")
 
 
-def _tg_menu_markup(rank: str = "user") -> Dict[str, Any]:
+def _tg_menu_markup(rank: str = "user", lang: str = "ru") -> Dict[str, Any]:
+    if lang == "tr":
+        rows = [
+            [
+                {"text": "◈ Profil ve Limitler", "callback_data": "act:status"},
+                {"text": "⚿ Giriş Kodu (PC)", "callback_data": "act:login"},
+            ],
+        ]
+        if rank in ("owner", "admin"):
+            rows.append([
+                {"text": "◎ Modeller ve Anahtarlar", "callback_data": "act:mykey"},
+                {"text": "↻ Güncellemeler", "callback_data": "act:update"},
+            ])
+            rows.append([
+                {"text": "▤ Site ve Admin", "callback_data": "act:panel"},
+                {"text": "◇ Yöneticiye Yaz", "callback_data": "act:support"},
+            ])
+        else:
+            rows.append([
+                {"text": "↻ Güncellemeler", "callback_data": "act:update"},
+                {"text": "◇ Yöneticiye Yaz", "callback_data": "act:support"},
+            ])
+        rows.append([{"text": "◈ Dil: Türkçe (RU/UK/EN/TR)", "callback_data": "act:lang"}])
+        return {"inline_keyboard": rows}
+
     rows = [
         [
             {"text": "◈ Профиль и лимиты", "callback_data": "act:status"},
@@ -142,6 +174,7 @@ def _tg_menu_markup(rank: str = "user") -> Dict[str, Any]:
             {"text": "↻ Обновления", "callback_data": "act:update"},
             {"text": "◇ Написать админу", "callback_data": "act:support"},
         ])
+    rows.append([{"text": "◈ Язык / Dil (RU/UK/EN/TR)", "callback_data": "act:lang"}])
     return {"inline_keyboard": rows}
 
 
@@ -225,9 +258,27 @@ async def _tg_handle_action(
     action: str,
 ) -> None:
     rank = await _get_tg_rank(int(tg_id))
-    menu = _tg_menu_markup(rank)
+    lang = _TG_USER_LANG.get(int(tg_id), "ru")
+    menu = _tg_menu_markup(rank, lang)
     if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rank):
         await _tg_send(cli, chat_id, str(MAINTENANCE_STATE.get("message") or "🔧 Ведутся технические работы."))
+        return
+
+    if action == "lang":
+        await _tg_send(
+            cli,
+            chat_id,
+            "<b>◈ Выберите язык / Dil seçin:</b>",
+            reply_markup={
+                "inline_keyboard": [[
+                    {"text": "Русский", "callback_data": "setlang:ru"},
+                    {"text": "Українська", "callback_data": "setlang:uk"},
+                ], [
+                    {"text": "English", "callback_data": "setlang:en"},
+                    {"text": "Türkçe", "callback_data": "setlang:tr"},
+                ]]
+            },
+        )
         return
 
     if action in ("start", "menu"):
@@ -444,6 +495,14 @@ async def _telegram_bot_loop() -> None:
                             )
                         except Exception:
                             pass
+                        if chat_id and tg_id and cb_data.startswith("setlang:"):
+                            chosen_l = cb_data.split(":", 1)[1]
+                            if chosen_l in ("ru", "uk", "en", "tr"):
+                                _TG_USER_LANG[int(tg_id)] = chosen_l
+                            rk_cb = await _get_tg_rank(int(tg_id))
+                            msg_l = "✓ Dil Türkçe olarak ayarlandı!" if chosen_l == "tr" else f"✓ Язык установлен: {chosen_l.upper()}"
+                            await _tg_send(cli, int(chat_id), msg_l, reply_markup=_tg_menu_markup(rk_cb, chosen_l))
+                            continue
                         if chat_id and tg_id and cb_data.startswith("act:"):
                             await _tg_handle_action(
                                 cli,
@@ -515,7 +574,13 @@ async def _telegram_bot_loop() -> None:
                                     resp = await cli.post(
                                         f"{b_url}/chat/completions",
                                         headers=req_headers,
-                                        json={"model": chosen_model, "messages": [{"role": "user", "content": text}]},
+                                        json={
+                                            "model": chosen_model,
+                                            "messages": [
+                                                {"role": "system", "content": RENIK_IDENTITY_SYSTEM_PROMPT},
+                                                {"role": "user", "content": text},
+                                            ],
+                                        },
                                         timeout=45.0,
                                     )
                                     if resp.status_code < 400:
@@ -735,6 +800,11 @@ async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(requi
     if not candidates:
         raise HTTPException(status_code=503, detail="Нет активных API-ключей. Добавьте ключ в админке /ui")
     body: Dict[str, Any] = await request.json()
+    msgs_in = list(body.get("messages") or [])
+    if not msgs_in or str(msgs_in[0].get("role") or "").lower() != "system":
+        body["messages"] = [{"role": "system", "content": RENIK_IDENTITY_SYSTEM_PROMPT}] + msgs_in
+    else:
+        body["messages"][0]["content"] = RENIK_IDENTITY_SYSTEM_PROMPT + "\n\n" + str(body["messages"][0].get("content") or "")
     model = str(body.get("model") or "gemini-2.5-flash")
     est_tokens = max(64, len(str(body.get("messages") or "")) // 4)
     allowed, reason = limiter.check_and_consume(key_rec.key_hash, key_rec.rpm_limit, key_rec.tpm_limit, est_tokens)
