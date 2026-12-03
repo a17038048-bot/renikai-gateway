@@ -88,7 +88,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 
   <main class="main">
     <div class="topbar">
-      <div style="font-size:13px;color:var(--mut)">Шлюз: <code id="topHostBadge" style="color:#7ff9ff">renikai.pages.dev</code> · Бот: <b>@Renikaibot</b></div>
+      <div style="font-size:13px;color:var(--mut)">Шлюз: <code id="topHostBadge" style="color:#7ff9ff">renikai-gateway.pages.dev</code> · Бот: <b>@Renikaibot</b></div>
       <div class="row">
         <span id="toast" style="font-size:12.5px;font-weight:600"></span>
         <select id="uiLang" onchange="setUiLang(this.value)" style="padding:6px 10px;font-size:12px">
@@ -125,7 +125,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
         <h2>Наши API-ключи (sk-renik-...) и Base URL (без привязки к -gateway.onrender.com)</h2>
         <div class="row" style="margin-bottom:10px">
           <span style="font-size:12.5px;color:var(--mut)">Base URL:</span>
-          <input id="cfgBaseUrl" placeholder="https://renikai.pages.dev/v1" style="min-width:290px;flex:1;max-width:440px;font-family:monospace;color:#7ff9ff">
+          <input id="cfgBaseUrl" placeholder="https://renikai-gateway.pages.dev/v1" style="min-width:290px;flex:1;max-width:440px;font-family:monospace;color:#7ff9ff">
           <button class="ghost" onclick="saveBaseUrl()">Сохранить Base URL</button>
           <button class="ghost" onclick="copyText(document.getElementById('cfgBaseUrl').value,'Base URL скопирован!')">Копировать Base URL</button>
         </div>
@@ -323,8 +323,8 @@ function showTab(id,el){
 }
 async function refreshAll(){await Promise.all([loadGatewayConfig(),loadProviderKeys(),loadModels(),loadUsers(),loadMaintenance(),loadChat(),loadLogs(),loadReleases()]);}
 async function loadGatewayConfig(){
-  const host=location.host||'renikai.pages.dev';
-  const defV1=(host.includes('-gateway.onrender.com')?'https://renikai.pages.dev':location.origin)+'/v1';
+  const host=location.host||'renikai-gateway.pages.dev';
+  const defV1=(host.includes('-gateway.onrender.com')?'https://renikai-gateway.pages.dev':location.origin)+'/v1';
   const r=await fetch('/admin/config',{headers:H()});
   if(r.ok){
     const d=await r.json();
@@ -462,7 +462,7 @@ async function issueOurKey(){
   const d=await r.json().catch(()=>({}));
   if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
   const out=document.getElementById('ok_out');
-  const base=(document.getElementById('cfgBaseUrl')&&document.getElementById('cfgBaseUrl').value.trim())||d.base_url||'https://renikai.pages.dev/v1';
+  const base=(document.getElementById('cfgBaseUrl')&&document.getElementById('cfgBaseUrl').value.trim())||d.base_url||'https://renikai-gateway.pages.dev/v1';
   out.innerHTML=`Ключ: <code>${esc(d.virtual_key||'')}</code> <button class="ghost" style="padding:3px 8px;font-size:11px" onclick="copyText('${esc(d.virtual_key||'')}','Ключ скопирован!')">Копировать ключ</button> · Base URL: <code>${esc(base)}</code>`;
   notify('✓ Наш API-ключ выдан ('+rank+')!');
   loadUsers();

@@ -45,7 +45,7 @@ from core_services import (
 
 UPSTREAM_BASE = os.environ.get("UPSTREAM_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 _CUSTOM_PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
-DEFAULT_CLEAN_BASE_URL = "https://renikai.pages.dev"
+DEFAULT_CLEAN_BASE_URL = "https://renikai-gateway.pages.dev"
 MASTER_API_KEY = os.environ.get("MASTER_API_KEY", "").strip()
 master_pool = MasterKeyPool.from_env_string(MASTER_API_KEY)
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
