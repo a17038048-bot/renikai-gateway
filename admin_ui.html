@@ -1,5 +1,7 @@
 <!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RenikAI Control Center</title>
+<link rel="icon" type="image/png" href="/ui/logo.png">
+<link rel="apple-touch-icon" href="/ui/logo.png">
 <style>
 :root{--bg:#010103;--panel:rgba(10,14,24,.9);--card:rgba(13,18,30,.78);--border:rgba(255,255,255,.08);--neon:#00f0ff;--acc:#38bdf8;--txt:#eaf2ff;--mut:#7c8ea8;--ok:#34d399;--warn:#fbbf24;--err:#f87171}
 *{box-sizing:border-box}
@@ -21,10 +23,9 @@ body{margin:0;font-family:Inter,'Segoe UI',system-ui,sans-serif;background:radia
 @keyframes cardIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 @keyframes orbFloat{0%,100%{box-shadow:0 0 18px rgba(0,240,255,.45);transform:translateY(0)}50%{box-shadow:0 0 28px rgba(0,240,255,.8);transform:translateY(-2px)}}
-.orb{width:28px;height:28px;border-radius:9px;background:radial-gradient(circle at 35% 35%,#7ff9ff,#00b7ff 60%,#0b2a4a);animation:orbFloat 3.2s ease-in-out infinite}
+.brand-logo{width:34px;height:34px;border-radius:10px;object-fit:cover;border:1px solid rgba(0,240,255,.45);animation:orbFloat 3.2s ease-in-out infinite;display:block;flex-shrink:0}
 .side{background:rgba(7,10,18,.94);border-right:1px solid var(--border);padding:20px 14px;display:flex;flex-direction:column;gap:6px}
 .brand{display:flex;align-items:center;gap:10px;padding:6px 10px 16px;border-bottom:1px solid var(--border);margin-bottom:8px}
-.orb{width:28px;height:28px;border-radius:9px;background:radial-gradient(circle at 35% 35%,#7ff9ff,#00b7ff 60%,#0b2a4a);box-shadow:0 0 18px rgba(0,240,255,.45)}
 .brand-txt{font-weight:800;font-size:15px;letter-spacing:.3px}.brand-sub{font-size:11px;color:var(--mut)}
 .nav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;color:var(--mut);font-size:13px;font-weight:600;cursor:pointer;border:1px solid transparent;transition:.16s}
 .nav:hover{background:rgba(255,255,255,.04);color:var(--txt)}
@@ -58,7 +59,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 
 <div class="login-wrap" id="loginCard">
   <div class="login-card">
-    <div class="row" style="margin-bottom:16px"><div class="orb"></div><div><h1>RenikAI Control Center</h1><div class="brand-sub">Вход только для Владельца и Админов</div></div></div>
+    <div class="row" style="margin-bottom:16px"><img class="brand-logo" style="width:42px;height:42px;border-radius:12px" src="/ui/logo.png" alt="RenikAI"><div><h1>RenikAI Control Center</h1><div class="brand-sub">Вход только для Владельца и Админов</div></div></div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:8px">
       <button type="button" onclick="startOneClickTgLogin()" style="width:100%;padding:12px">◈ Войти через @Renikaibot (1 клик)</button>
       <div style="font-size:11.5px;color:var(--mut);text-align:center">— или вручную по коду —</div>
@@ -72,10 +73,10 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 
 <div class="shell" id="adminBody">
   <aside class="side">
-    <div class="brand"><div class="orb"></div><div><div class="brand-txt">RenikAI Cloud</div><div class="brand-sub" id="authInfo">Администратор</div></div></div>
+    <div class="brand"><img class="brand-logo" src="/ui/logo.png" alt="RenikAI"><div><div class="brand-txt">RenikAI Cloud</div><div class="brand-sub" id="authInfo">Администратор</div></div></div>
     <div class="nav active" onclick="showTab('dash',this)">Обзор и логи</div>
-    <div class="nav" onclick="showTab('keys',this)">API-ключи</div>
-    <div class="nav" onclick="showTab('models',this)">Модели и шаблоны</div>
+    <div class="nav" onclick="showTab('keys',this)">API-ключи и Мульти-кей</div>
+    <div class="nav" onclick="showTab('models',this)">Свои модели и маршруты</div>
     <div class="nav" onclick="showTab('users',this)">Пользователи и ранги</div>
     <div class="nav" onclick="showTab('releases',this)">Автообновления</div>
     <div class="nav" onclick="showTab('chat',this)">Чат и Рассылка</div>
@@ -87,7 +88,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 
   <main class="main">
     <div class="topbar">
-      <div style="font-size:13px;color:var(--mut)">Шлюз: <code style="color:#7ff9ff">renikai-gateway.onrender.com</code> · Бот: <b>@Renikaibot</b></div>
+      <div style="font-size:13px;color:var(--mut)">Шлюз: <code id="topHostBadge" style="color:#7ff9ff">renikai.pages.dev</code> · Бот: <b>@Renikaibot</b></div>
       <div class="row">
         <span id="toast" style="font-size:12.5px;font-weight:600"></span>
         <select id="uiLang" onchange="setUiLang(this.value)" style="padding:6px 10px;font-size:12px">
@@ -121,11 +122,12 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 
     <div id="pane-keys" class="pane">
       <div class="card">
-        <h2>Наши API-ключи (sk-renik-...) и Base URL (только для Владельца и Админа)</h2>
+        <h2>Наши API-ключи (sk-renik-...) и Base URL (без привязки к -gateway.onrender.com)</h2>
         <div class="row" style="margin-bottom:10px">
           <span style="font-size:12.5px;color:var(--mut)">Base URL:</span>
-          <code id="ourBaseUrl" style="padding:6px 10px">https://renikai-gateway.onrender.com/v1</code>
-          <button class="ghost" onclick="copyText('https://renikai-gateway.onrender.com/v1','Base URL скопирован!')">Копировать Base URL</button>
+          <input id="cfgBaseUrl" placeholder="https://renikai.pages.dev/v1" style="min-width:290px;flex:1;max-width:440px;font-family:monospace;color:#7ff9ff">
+          <button class="ghost" onclick="saveBaseUrl()">Сохранить Base URL</button>
+          <button class="ghost" onclick="copyText(document.getElementById('cfgBaseUrl').value,'Base URL скопирован!')">Копировать Base URL</button>
         </div>
         <div class="row">
           <input id="ok_lbl" placeholder="Кому / метка (напр. Beta #1)" style="width:180px">
@@ -141,15 +143,44 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
         </div>
         <div id="ok_out" style="margin-top:8px;color:#7ff9ff;font-family:monospace;word-break:break-all"></div>
       </div>
+
       <div class="card">
-        <h2>Добавить API-ключ провайдера (общий, по рангу или лично пользователю)</h2>
+        <h2>Раздел «Мульти-кей» (пачки ключей на провайдера и ранг · авторотация и failover)</h2>
+        <p style="color:var(--mut);font-size:12px;margin:0 0 10px">Создавайте сколько угодно Мульти-кеев для разных провайдеров и рангов — потом выбирайте их прямо в конструкторе моделей!</p>
+        <div class="row" style="margin-bottom:8px">
+          <input id="mk_name" placeholder="Название Мульти-кея (напр. OR Free Pool)" style="width:220px">
+          <select id="mk_prov" onchange="document.getElementById('mk_url').value=URLS[this.value]||''">
+            <option value="openrouter">OpenRouter</option><option value="nvidia">NVIDIA NIM</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">Свой URL</option>
+          </select>
+          <input id="mk_url" value="https://openrouter.ai/api/v1" placeholder="Base URL" style="width:220px">
+          <select id="mk_rank">
+            <option value="">Для всех (если ID пуст)</option>
+            <option value="owner">Только Владельцам</option>
+            <option value="admin">Только Админам</option>
+            <option value="tester">Только Тестерам</option>
+            <option value="premium">Только Премиум</option>
+            <option value="user">Только Пользователям</option>
+          </select>
+          <input id="mk_tg" placeholder="Или Telegram ID" style="width:150px">
+        </div>
+        <div class="row">
+          <textarea id="mk_keys" placeholder="Вставьте API-ключи (по одному на строку или через запятую):&#10;sk-or-v1-...&#10;sk-or-v1-..." style="flex:1;min-width:260px;min-height:72px;background:#0d1323;border:1px solid var(--border);border-radius:10px;color:var(--txt);padding:9px 11px;font-family:monospace;font-size:12.5px"></textarea>
+          <textarea id="mk_models" placeholder="Модели для этого Мульти-кея (опц., по строке):&#10;renik/pro = claude-3.7-sonnet&#10;deepseek/deepseek-chat" style="flex:1;min-width:240px;min-height:72px;background:#0d1323;border:1px solid var(--border);border-radius:10px;color:var(--txt);padding:9px 11px;font-family:monospace;font-size:12px"></textarea>
+          <button onclick="addMultiKeyPool()">+ Сохранить Мульти-кей</button>
+        </div>
+        <table style="margin-top:12px"><thead><tr><th>Мульти-кей</th><th>Провайдер</th><th>Ключей</th><th>Ранг / Кому</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="mk_rows"></tbody></table>
+      </div>
+
+      <div class="card">
+        <h2>Добавить одиночный API-ключ провайдера (или докинуть в Мульти-кей)</h2>
         <div class="row">
           <select id="pk_prov" onchange="onProvChange()">
             <option value="openrouter">OpenRouter</option><option value="nvidia">NVIDIA NIM</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="custom">Свой URL</option>
           </select>
-          <input id="pk_url" value="https://openrouter.ai/api/v1" placeholder="Base URL" style="width:220px">
-          <input id="pk_lbl" placeholder="Метка (напр. OR #1)" style="width:140px">
-          <input id="pk_key" placeholder="API ключ (sk-or-... / nvapi-...)" style="width:230px">
+          <input id="pk_url" value="https://openrouter.ai/api/v1" placeholder="Base URL" style="width:200px">
+          <input id="pk_pool" placeholder="Мульти-кей (опц.)" style="width:140px">
+          <input id="pk_lbl" placeholder="Метка (напр. OR #1)" style="width:130px">
+          <input id="pk_key" placeholder="API ключ (sk-or-... / nvapi-...)" style="width:210px">
           <select id="pk_rank">
             <option value="">Для всех (если ID пуст)</option>
             <option value="owner">Только Владельцам</option>
@@ -158,36 +189,61 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
             <option value="premium">Только Премиум</option>
             <option value="user">Только Пользователям</option>
           </select>
-          <input id="pk_tg" placeholder="Или лично Telegram ID" style="width:170px">
-          <input id="pk_user" placeholder="@username" style="width:120px">
+          <input id="pk_tg" placeholder="Или лично Telegram ID" style="width:155px">
+          <input id="pk_user" placeholder="@username" style="width:110px">
+          <input id="pk_models" placeholder="Свои модели (напр. renik/fast=gemini-2.5-flash)" style="min-width:240px;flex:1">
           <button onclick="addProviderKey()">+ Добавить ключ</button>
+          <button class="ghost" onclick="showTab('models',document.querySelectorAll('.nav')[2])">Конструктор моделей →</button>
         </div>
       </div>
-      <div class="card"><table><thead><tr><th>Провайдер</th><th>Метка</th><th>Ключ</th><th>Кому выдан</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="pk_rows"></tbody></table></div>
+      <div class="card"><table><thead><tr><th>Провайдер / Пул</th><th>Метка</th><th>Ключ</th><th>Кому выдан</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="pk_rows"></tbody></table></div>
     </div>
 
     <div id="pane-models" class="pane">
       <div class="card">
-        <h2>Шаблоны моделей в 1 клик</h2>
-        <div class="row" style="margin-bottom:14px">
+        <h2>Шаблоны своих Model ID и провайдеров (1 клик)</h2>
+        <div class="row" style="margin-bottom:8px">
           <select id="pr_name">
+            <option value="renik_aliases">RenikAI Свои ID (renik/auto, coder-pro, think-r1, nvidia-70b, gemini-flash)</option>
             <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option><option value="openrouter_top">OpenRouter Pro (Топ платных)</option><option value="nvidia">NVIDIA NIM (Бесплатные/облачные)</option><option value="gemini">Google Gemini (Прямой API)</option><option value="openai">OpenAI GPT</option>
           </select>
-          <input id="pr_tg" placeholder="Telegram ID (пусто = всем)" style="width:200px">
+          <select id="pr_rank">
+            <option value="">Ранг: Для всех</option>
+            <option value="owner">Только Владелец</option><option value="admin">Только Админ</option><option value="tester">Только Тестер</option><option value="premium">Только Премиум</option><option value="user">Только Пользователь</option>
+          </select>
+          <select id="pr_mk"><option value="">Ключ / Мульти-кей: Авто</option></select>
+          <input id="pr_tg" placeholder="Telegram ID (пусто = всем)" style="width:170px">
           <button onclick="applyPreset()">Применить шаблон</button>
         </div>
-        <h2 id="m_form_title">+ Добавить или изменить модель</h2>
-        <div class="row">
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:6px">
+          <h2 id="m_form_title" style="margin:0">Конструктор своих моделей и маршрутов (бесконечные ячейки)</h2>
+          <div class="row">
+            <button class="ghost" onclick="addRouteCell()">+ Добавить ячейку</button>
+            <button class="ghost" onclick="for(let i=0;i<5;i++)addRouteCell()">+ 5 ячеек</button>
+            <button onclick="saveAllRouteCells()">✓ Сохранить все ячейки</button>
+          </div>
+        </div>
+        <p style="color:var(--mut);font-size:12px;margin:0 0 10px">Пользователь видит и вызывает <b>Модель RenikAI</b> (ваш ID), а шлюз переадресовывает запрос на <b>Модель провайдера</b> через выбранный <b>Провайдер</b> и <b>API-ключ / Мульти-кей</b>. Добавив несколько ячеек с одним ID RenikAI на разных провайдеров — получите автоматический failover!</p>
+        <div id="route_cells" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div id="m_edit_bar" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
           <input id="m_edit_id" type="hidden">
-          <input id="m_name" placeholder="Название (напр. Claude 3.7)" style="width:200px">
-          <input id="m_id" placeholder="ID модели (anthropic/claude-3.7-sonnet)" style="width:270px">
-          <select id="m_prov"><option value="openrouter">openrouter</option><option value="nvidia">nvidia</option><option value="gemini">gemini</option><option value="openai">openai</option><option value="deepseek">deepseek</option><option value="custom">custom</option></select>
-          <input id="m_tg" placeholder="Telegram ID (пусто = всем)" style="width:180px">
-          <button id="m_save_btn" onclick="saveModel()">+ Добавить</button>
-          <button id="m_cancel_btn" class="ghost" onclick="cancelEditModel()" style="display:none">Отмена</button>
+          <div class="row">
+            <input id="m_name" placeholder="Название" style="width:160px">
+            <input id="m_id" placeholder="Модель RenikAI (свой ID)" style="width:190px">
+            <select id="m_prov"><option value="openrouter">openrouter</option><option value="nvidia">nvidia</option><option value="gemini">gemini</option><option value="openai">openai</option><option value="deepseek">deepseek</option><option value="custom">custom</option></select>
+            <input id="m_up" placeholder="Модель провайдера (upstream)" style="width:210px">
+            <select id="m_mk"><option value="">Ключ: Авто</option></select>
+            <select id="m_rank"><option value="">Для всех</option><option value="owner">owner</option><option value="admin">admin</option><option value="tester">tester</option><option value="premium">premium</option><option value="user">user</option></select>
+            <input id="m_tg" placeholder="Telegram ID" style="width:120px">
+            <button id="m_save_btn" onclick="saveModel()">✓ Сохранить правку</button>
+            <button id="m_cancel_btn" class="ghost" onclick="cancelEditModel()">Отмена</button>
+          </div>
         </div>
       </div>
-      <div class="card"><table><thead><tr><th>Название</th><th>ID модели</th><th>Провайдер</th><th>Доступ</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="m_rows"></tbody></table></div>
+      <div class="card"><table><thead><tr><th>Модель RenikAI (ID · Имя)</th><th>Модель провайдера</th><th>Провайдер</th><th>Ключ / Мульти-кей</th><th>Доступ (Ранг / ID)</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="m_rows"></tbody></table></div>
     </div>
 
     <div id="pane-users" class="pane">
@@ -263,8 +319,31 @@ function showTab(id,el){
   document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
   document.getElementById('pane-'+id).classList.add('active'); if(el)el.classList.add('active');
+  if(id==='models'){const cb=document.getElementById('route_cells');if(cb&&!cb.children.length)addRouteCell();}
 }
-async function refreshAll(){await Promise.all([loadProviderKeys(),loadModels(),loadUsers(),loadMaintenance(),loadChat(),loadLogs(),loadReleases()]);}
+async function refreshAll(){await Promise.all([loadGatewayConfig(),loadProviderKeys(),loadModels(),loadUsers(),loadMaintenance(),loadChat(),loadLogs(),loadReleases()]);}
+async function loadGatewayConfig(){
+  const host=location.host||'renikai.pages.dev';
+  const defV1=(host.includes('-gateway.onrender.com')?'https://renikai.pages.dev':location.origin)+'/v1';
+  const r=await fetch('/admin/config',{headers:H()});
+  if(r.ok){
+    const d=await r.json();
+    const v1=d.v1_url||defV1;
+    const inp=document.getElementById('cfgBaseUrl'); if(inp&&!inp.value)inp.value=v1;
+    const hb=document.getElementById('topHostBadge'); if(hb)hb.innerText=(d.public_base_url||'').replace(/^https?:\/\//,'')||host;
+  }else{
+    const inp=document.getElementById('cfgBaseUrl'); if(inp&&!inp.value)inp.value=defV1;
+  }
+}
+async function saveBaseUrl(){
+  const val=document.getElementById('cfgBaseUrl').value.trim();
+  const r=await fetch('/admin/config/base-url',{method:'POST',headers:H(),body:JSON.stringify({base_url:val})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
+  document.getElementById('cfgBaseUrl').value=d.v1_url||val;
+  const hb=document.getElementById('topHostBadge'); if(hb&&d.public_base_url)hb.innerText=d.public_base_url.replace(/^https?:\/\//,'');
+  notify('✓ Base URL обновлён!');
+}
 async function enterAdmin(secret,info){
   ADMIN_TOK=secret; sessionStorage.setItem('renik_admin_tok',secret);
   document.getElementById('loginCard').style.display='none';
@@ -314,11 +393,60 @@ async function connectAll(){
   if(!r.ok){document.getElementById('status').innerText='✕ Неверный ADMIN_SECRET';return;}
   await enterAdmin(sec,'Вход по секрету');
 }
+let _MULTIKEYS_CACHE=[];
+let _PROVIDER_KEYS_CACHE=[];
 async function loadProviderKeys(){
   const r=await fetch('/admin/provider-keys',{headers:H()}); if(!r.ok)return;
-  const list=(await r.json()).provider_keys||[]; document.getElementById('st_keys').innerText=list.length;
+  const d=await r.json();
+  const list=d.provider_keys||[]; _PROVIDER_KEYS_CACHE=list;
+  const mks=d.multikeys||[]; _MULTIKEYS_CACHE=mks;
+  document.getElementById('st_keys').innerText=list.length;
   const targetTxt=k=>k.assigned_telegram_id?('ID '+esc(k.assigned_telegram_id)+' '+esc(k.assigned_username)):(k.assigned_rank?('<span class="badge">Ранг: '+esc(k.assigned_rank)+'</span>'):'Все');
-  document.getElementById('pk_rows').innerHTML=list.map(k=>`<tr><td><span class="badge">${esc(k.provider)}</span></td><td>${esc(k.label||'-')}</td><td><code>${esc(k.api_key_masked)}</code></td><td>${targetTxt(k)}</td><td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'Активен':'Выкл'}</span></td><td><button class="ghost" onclick="togglePK('${esc(k.id)}',${!k.is_active})">${k.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delPK('${esc(k.id)}')">Удалить</button></td></tr>`).join('');
+  document.getElementById('pk_rows').innerHTML=list.map(k=>`<tr><td><span class="badge">${esc(k.provider)}</span>${k.pool_name?` <span class="badge ok">MK: ${esc(k.pool_name)}</span>`:''}</td><td>${esc(k.label||'-')}</td><td><code>${esc(k.api_key_masked)}</code></td><td>${targetTxt(k)}</td><td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'Активен':'Выкл'}</span></td><td><button class="ghost" onclick="togglePK('${esc(k.id)}',${!k.is_active})">${k.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delPK('${esc(k.id)}')">Удалить</button></td></tr>`).join('');
+  const mkBody=document.getElementById('mk_rows');
+  if(mkBody){
+    mkBody.innerHTML=mks.map(p=>`<tr><td><b>${esc(p.pool_name)}</b></td><td><span class="badge">${esc(p.provider)}</span></td><td><b>${p.active_keys}/${p.total_keys}</b></td><td>${targetTxt(p)}</td><td><span class="badge ${p.is_active?'ok':'off'}">${p.is_active?'Активен':'Пауза'}</span></td><td><button class="ghost" onclick="prefillMultiKey('${esc(p.pool_name)}','${esc(p.provider)}')">+ Ключи</button> <button class="ghost" onclick="toggleMK('${esc(p.pool_name)}',${!p.is_active})">${p.is_active?'Пауза':'Вкл'}</button> <button class="danger" onclick="delMK('${esc(p.pool_name)}')">Удалить пул</button></td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--mut)">Мульти-кеев пока нет — создайте выше!</td></tr>';
+  }
+  syncKeySelectOptions();
+}
+function prefillMultiKey(name,prov){
+  document.getElementById('mk_name').value=name;
+  document.getElementById('mk_prov').value=prov||'openrouter';
+  document.getElementById('mk_url').value=URLS[prov||'openrouter']||'';
+  document.getElementById('mk_keys').focus();
+}
+function keySourceOptionsHtml(selected=''){
+  let h=`<option value="">Авто (по провайдеру/рангу)</option>`;
+  for(const p of _MULTIKEYS_CACHE){
+    const val='mk:'+p.pool_name;
+    h+=`<option value="${esc(val)}" ${selected===val?'selected':''}>Мульти-кей: ${esc(p.pool_name)} (${p.active_keys} кл. · ${esc(p.provider)})</option>`;
+  }
+  for(const k of _PROVIDER_KEYS_CACHE){
+    const val='pk:'+k.id;
+    h+=`<option value="${esc(val)}" ${selected===val?'selected':''}>Ключ: ${esc(k.label||k.provider)} (${esc(k.api_key_masked)})</option>`;
+  }
+  h+=`<option value="__inline__" ${selected==='__inline__'?'selected':''}>✎ Ввести свой API-ключ...</option>`;
+  return h;
+}
+function syncKeySelectOptions(){
+  for(const sid of ['pr_mk','m_mk']){
+    const el=document.getElementById(sid);
+    if(!el)continue;
+    const prev=el.value;
+    let h=sid==='pr_mk'?'<option value="">Ключ / Мульти-кей: Авто</option>':'<option value="">Ключ / Мульти-кей: Авто</option>';
+    for(const p of _MULTIKEYS_CACHE){
+      h+=`<option value="mk:${esc(p.pool_name)}">Мульти-кей: ${esc(p.pool_name)} (${p.active_keys} кл. · ${esc(p.provider)})</option>`;
+    }
+    if(sid==='m_mk'){
+      for(const k of _PROVIDER_KEYS_CACHE){
+        h+=`<option value="pk:${esc(k.id)}">Ключ: ${esc(k.label||k.provider)}</option>`;
+      }
+    }
+    el.innerHTML=h; if(prev)el.value=prev;
+  }
+  document.querySelectorAll('.rc_key_sel').forEach(sel=>{
+    const prev=sel.value; sel.innerHTML=keySourceOptionsHtml(prev);
+  });
 }
 function copyText(txt,msg){
   if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -334,57 +462,200 @@ async function issueOurKey(){
   const d=await r.json().catch(()=>({}));
   if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
   const out=document.getElementById('ok_out');
-  const base=d.base_url||'https://renikai-gateway.onrender.com/v1';
+  const base=(document.getElementById('cfgBaseUrl')&&document.getElementById('cfgBaseUrl').value.trim())||d.base_url||'https://renikai.pages.dev/v1';
   out.innerHTML=`Ключ: <code>${esc(d.virtual_key||'')}</code> <button class="ghost" style="padding:3px 8px;font-size:11px" onclick="copyText('${esc(d.virtual_key||'')}','Ключ скопирован!')">Копировать ключ</button> · Base URL: <code>${esc(base)}</code>`;
   notify('✓ Наш API-ключ выдан ('+rank+')!');
   loadUsers();
 }
+function _parseInlineModels(raw,prov,baseUrl,rank,tg,mkPool,keyId){
+  const out=[];
+  for(const line of String(raw||'').replace(/,/g,'\n').split(/\r?\n/)){
+    const s=line.trim(); if(!s)continue;
+    let mid=s, up=s;
+    if(s.includes('=')){const p=s.split('=',2); mid=p[0].trim(); up=p[1].trim()||mid;}
+    else if(s.includes('->')){const p=s.split('->',2); mid=p[0].trim(); up=p[1].trim()||mid;}
+    if(mid)out.push({model_id:mid,display_name:mid,provider:prov,base_url:baseUrl||'',upstream_model:up,multikey_pool:mkPool||'',key_id:keyId||'',assigned_rank:rank||'',assigned_telegram_id:tg||''});
+  }
+  return out;
+}
+async function addMultiKeyPool(){
+  const name=document.getElementById('mk_name').value.trim();
+  const rawKeys=document.getElementById('mk_keys').value.trim();
+  if(!name||!rawKeys){notify('✕ Укажите название Мульти-кея и хотя бы 1 ключ!',true);return;}
+  const prov=document.getElementById('mk_prov').value, burl=document.getElementById('mk_url').value, rk=document.getElementById('mk_rank').value, tg=document.getElementById('mk_tg').value;
+  const r=await fetch('/admin/multikeys',{method:'POST',headers:H(),body:JSON.stringify({pool_name:name,provider:prov,base_url:burl,assigned_rank:rk,assigned_telegram_id:tg,api_keys:rawKeys})});
+  const d=await r.json().catch(()=>({})); if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
+  const mRaw=(document.getElementById('mk_models')||{}).value||'';
+  const cells=_parseInlineModels(mRaw,prov,burl,rk,tg,name,'');
+  let mAdded=0;
+  if(cells.length){
+    const mr=await fetch('/admin/models/batch',{method:'POST',headers:H(),body:JSON.stringify({cells})});
+    const md=await mr.json().catch(()=>({})); if(mr.ok)mAdded=md.added||cells.length;
+    document.getElementById('mk_models').value='';
+  }
+  document.getElementById('mk_keys').value='';
+  notify('✓ В Мульти-кей «'+name+'» добавлено ключей: '+(d.added||0)+(mAdded?(' · моделей: '+mAdded):''));
+  loadProviderKeys(); if(mAdded)loadModels();
+}
+async function toggleMK(name,st){await fetch('/admin/multikeys/'+encodeURIComponent(name)+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadProviderKeys();}
+async function delMK(name){if(!confirm('Удалить весь Мульти-кей пул «'+name+'»?'))return;await fetch('/admin/multikeys/'+encodeURIComponent(name),{method:'DELETE',headers:H()});notify('✓ Мульти-кей удалён');loadProviderKeys();}
 async function addProviderKey(){
   const kv=document.getElementById('pk_key').value.trim(); if(!kv){notify('✕ Введите API ключ!',true);return;}
-  const r=await fetch('/admin/provider-keys',{method:'POST',headers:H(),body:JSON.stringify({provider:document.getElementById('pk_prov').value,base_url:document.getElementById('pk_url').value,label:document.getElementById('pk_lbl').value,api_key:kv,assigned_rank:document.getElementById('pk_rank').value,assigned_telegram_id:document.getElementById('pk_tg').value,assigned_username:document.getElementById('pk_user').value})});
+  const prov=document.getElementById('pk_prov').value, burl=document.getElementById('pk_url').value, pool=(document.getElementById('pk_pool')||{}).value||'', rk=document.getElementById('pk_rank').value, tg=document.getElementById('pk_tg').value;
+  const r=await fetch('/admin/provider-keys',{method:'POST',headers:H(),body:JSON.stringify({provider:prov,base_url:burl,pool_name:pool,label:document.getElementById('pk_lbl').value,api_key:kv,assigned_rank:rk,assigned_telegram_id:tg,assigned_username:document.getElementById('pk_user').value})});
   const d=await r.json().catch(()=>({})); if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
-  document.getElementById('pk_key').value=''; notify('✓ API-ключ добавлен!'); loadProviderKeys();
+  const mRaw=(document.getElementById('pk_models')||{}).value||'';
+  const keyId=(d.provider_key&&d.provider_key.id)||'';
+  const cells=_parseInlineModels(mRaw,prov,burl,rk,tg,pool,pool?'':keyId);
+  let mAdded=0;
+  if(cells.length){
+    const mr=await fetch('/admin/models/batch',{method:'POST',headers:H(),body:JSON.stringify({cells})});
+    const md=await mr.json().catch(()=>({})); if(mr.ok)mAdded=md.added||cells.length;
+    document.getElementById('pk_models').value='';
+  }
+  document.getElementById('pk_key').value='';
+  notify('✓ API-ключ добавлен!'+(mAdded?(' Создано моделей: '+mAdded):''));
+  loadProviderKeys(); if(mAdded)loadModels();
 }
 async function togglePK(id,st){await fetch('/admin/provider-keys/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadProviderKeys();}
 async function delPK(id){await fetch('/admin/provider-keys/'+id,{method:'DELETE',headers:H()});notify('Удалён');loadProviderKeys();}
 let _MODELS_CACHE=[];
+function addRouteCell(pref={}){
+  const box=document.getElementById('route_cells'); if(!box)return;
+  const row=document.createElement('div');
+  row.className='route-cell';
+  row.style.cssText='display:grid;grid-template-columns:1.2fr 1fr 1.2fr 1.25fr 1fr auto;gap:7px;align-items:center;padding:9px;border-radius:10px;background:rgba(255,255,255,0.025);border:1px solid var(--border)';
+  const prov=pref.provider||'openrouter';
+  const ks=pref.multikey_pool?('mk:'+pref.multikey_pool):(pref.key_id?('pk:'+pref.key_id):'');
+  row.innerHTML=`
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <input class="rc_id" value="${esc(pref.model_id||'')}" placeholder="Модель RenikAI (renik/pro)">
+      <input class="rc_name" value="${esc(pref.display_name||'')}" placeholder="Название (опц.)" style="font-size:11.5px;padding:6px 8px">
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <select class="rc_prov" onchange="this.nextElementSibling.style.display=this.value==='custom'?'block':'none';if(!this.nextElementSibling.value)this.nextElementSibling.value=URLS[this.value]||'';">
+        <option value="openrouter" ${prov==='openrouter'?'selected':''}>OpenRouter</option>
+        <option value="nvidia" ${prov==='nvidia'?'selected':''}>NVIDIA NIM</option>
+        <option value="gemini" ${prov==='gemini'?'selected':''}>Google Gemini</option>
+        <option value="openai" ${prov==='openai'?'selected':''}>OpenAI</option>
+        <option value="deepseek" ${prov==='deepseek'?'selected':''}>DeepSeek</option>
+        <option value="custom" ${prov==='custom'?'selected':''}>Свой URL</option>
+      </select>
+      <input class="rc_burl" value="${esc(pref.base_url||'')}" placeholder="https://.../v1" style="display:${prov==='custom'?'block':'none'};font-size:11.5px;padding:6px 8px">
+    </div>
+    <input class="rc_up" value="${esc(pref.upstream_model||'')}" placeholder="Модель провайдера (claude-3.7...)">
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <select class="rc_key_sel" onchange="this.nextElementSibling.style.display=this.value==='__inline__'?'block':'none';">${keySourceOptionsHtml(ks)}</select>
+      <input class="rc_inline_key" placeholder="Свой API ключ (sk-...)" style="display:none;font-size:11.5px;padding:6px 8px">
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <select class="rc_rank">
+        <option value="" ${!pref.assigned_rank?'selected':''}>Для всех</option>
+        <option value="owner" ${pref.assigned_rank==='owner'?'selected':''}>Владелец</option>
+        <option value="admin" ${pref.assigned_rank==='admin'?'selected':''}>Админ</option>
+        <option value="tester" ${pref.assigned_rank==='tester'?'selected':''}>Тестер</option>
+        <option value="premium" ${pref.assigned_rank==='premium'?'selected':''}>Премиум</option>
+        <option value="user" ${pref.assigned_rank==='user'?'selected':''}>Пользователь</option>
+      </select>
+      <input class="rc_tg" value="${esc(pref.assigned_telegram_id||'')}" placeholder="TG ID (опц.)" style="font-size:11.5px;padding:6px 8px">
+    </div>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <button class="ghost" style="padding:5px 8px;font-size:11px" title="Клонировать ячейку" onclick="cloneRouteCell(this)">⧉</button>
+      <button class="danger" style="padding:5px 8px;font-size:11px" title="Убрать ячейку" onclick="this.closest('.route-cell').remove()">✕</button>
+    </div>
+  `;
+  box.appendChild(row);
+}
+function cloneRouteCell(btn){
+  const r=btn.closest('.route-cell'); if(!r)return;
+  const ks=r.querySelector('.rc_key_sel').value;
+  addRouteCell({
+    model_id:r.querySelector('.rc_id').value,
+    display_name:r.querySelector('.rc_name').value,
+    provider:r.querySelector('.rc_prov').value,
+    base_url:r.querySelector('.rc_burl').value,
+    upstream_model:r.querySelector('.rc_up').value,
+    multikey_pool:ks.startsWith('mk:')?ks.slice(3):'',
+    key_id:ks.startsWith('pk:')?ks.slice(3):'',
+    assigned_rank:r.querySelector('.rc_rank').value,
+    assigned_telegram_id:r.querySelector('.rc_tg').value,
+  });
+}
+async function saveAllRouteCells(){
+  const cells=[];
+  document.querySelectorAll('#route_cells .route-cell').forEach(r=>{
+    const mid=r.querySelector('.rc_id').value.trim();
+    if(!mid)return;
+    const ks=r.querySelector('.rc_key_sel').value;
+    cells.push({
+      model_id:mid,
+      display_name:r.querySelector('.rc_name').value.trim()||mid,
+      provider:r.querySelector('.rc_prov').value,
+      base_url:r.querySelector('.rc_burl').value.trim(),
+      upstream_model:r.querySelector('.rc_up').value.trim(),
+      multikey_pool:ks.startsWith('mk:')?ks.slice(3):'',
+      key_id:ks.startsWith('pk:')?ks.slice(3):'',
+      inline_api_key:ks==='__inline__'?r.querySelector('.rc_inline_key').value.trim():'',
+      assigned_rank:r.querySelector('.rc_rank').value,
+      assigned_telegram_id:r.querySelector('.rc_tg').value.trim(),
+    });
+  });
+  if(!cells.length){notify('✕ Заполните хотя бы одну ячейку («Модель RenikAI»)',true);return;}
+  const r=await fetch('/admin/models/batch',{method:'POST',headers:H(),body:JSON.stringify({cells})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
+  document.getElementById('route_cells').innerHTML=''; addRouteCell();
+  notify('✓ Сохранено ячеек маршрута: '+(d.added||cells.length));
+  loadModels(); loadProviderKeys();
+}
 async function loadModels(){
   const r=await fetch('/admin/models',{headers:H()}); if(!r.ok)return;
-  const list=(await r.json()).models||[]; _MODELS_CACHE=list; document.getElementById('st_models').innerText=list.length;
-  document.getElementById('m_rows').innerHTML=list.map((m,i)=>`<tr><td><b>${esc(m.display_name)}</b></td><td><code>${esc(m.model_id)}</code></td><td><span class="badge">${esc(m.provider)}</span></td><td>${m.assigned_telegram_id?('ID '+esc(m.assigned_telegram_id)):'Все'}</td><td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td><td><button class="ghost" onclick="startEditModel(${i})">Изменить</button> <button class="ghost" onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td></tr>`).join('');
+  const d=await r.json();
+  const list=d.models||[]; _MODELS_CACHE=list; document.getElementById('st_models').innerText=list.length;
+  if(d.multikeys)_MULTIKEYS_CACHE=d.multikeys;
+  if(d.provider_keys)_PROVIDER_KEYS_CACHE=d.provider_keys;
+  syncKeySelectOptions();
+  const cellsBox=document.getElementById('route_cells');
+  if(cellsBox&&!cellsBox.children.length)addRouteCell();
+  document.getElementById('m_rows').innerHTML=list.map((m,i)=>{
+    const keyTxt=m.multikey_pool?('<span class="badge ok">MK: '+esc(m.multikey_pool)+'</span>'):(m.key_id?('<span class="badge">Личн. ключ</span>'):'<span style="color:var(--mut)">Авто</span>');
+    const accTxt=m.assigned_telegram_id?('ID '+esc(m.assigned_telegram_id)):(m.assigned_rank?('<span class="badge">Ранг: '+esc(m.assigned_rank)+'</span>'):'Все');
+    return `<tr><td><code>${esc(m.model_id)}</code><div style="font-size:11px;color:var(--mut)">${esc(m.display_name)}</div></td><td><code>${esc(m.upstream_model||m.model_id)}</code></td><td><span class="badge">${esc(m.provider)}</span></td><td>${keyTxt}</td><td>${accTxt}</td><td><span class="badge ${m.is_active?'ok':'off'}">${m.is_active?'Вкл':'Выкл'}</span></td><td><button class="ghost" onclick="addRouteCell(_MODELS_CACHE[${i}])">+ Ячейка</button> <button class="ghost" onclick="startEditModel(${i})">Изменить</button> <button class="ghost" onclick="toggleM('${esc(m.id)}',${!m.is_active})">${m.is_active?'Выкл':'Вкл'}</button> <button class="danger" onclick="delM('${esc(m.id)}')">Удалить</button></td></tr>`;
+  }).join('');
 }
 function startEditModel(idx){
   const m=_MODELS_CACHE[idx]; if(!m)return;
+  document.getElementById('m_edit_bar').style.display='block';
   document.getElementById('m_edit_id').value=m.id;
   document.getElementById('m_name').value=m.display_name||'';
   document.getElementById('m_id').value=m.model_id||'';
   document.getElementById('m_prov').value=m.provider||'openrouter';
+  document.getElementById('m_up').value=m.upstream_model||'';
+  const mkSel=document.getElementById('m_mk');
+  if(mkSel)mkSel.value=m.multikey_pool?('mk:'+m.multikey_pool):(m.key_id?('pk:'+m.key_id):'');
+  document.getElementById('m_rank').value=m.assigned_rank||'';
   document.getElementById('m_tg').value=m.assigned_telegram_id||'';
-  document.getElementById('m_form_title').innerText='Изменить модель: '+(m.display_name||m.model_id);
-  document.getElementById('m_save_btn').innerText='✓ Сохранить';
-  document.getElementById('m_cancel_btn').style.display='inline-block';
 }
 function cancelEditModel(){
   document.getElementById('m_edit_id').value='';
-  document.getElementById('m_name').value=''; document.getElementById('m_id').value=''; document.getElementById('m_tg').value='';
-  document.getElementById('m_form_title').innerText='+ Добавить или изменить модель';
-  document.getElementById('m_save_btn').innerText='+ Добавить';
-  document.getElementById('m_cancel_btn').style.display='none';
+  document.getElementById('m_edit_bar').style.display='none';
 }
 async function applyPreset(){
-  const r=await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_telegram_id:document.getElementById('pr_tg').value})});
+  const mkRaw=(document.getElementById('pr_mk')||{}).value||'';
+  const r=await fetch('/admin/models/preset',{method:'POST',headers:H(),body:JSON.stringify({preset:document.getElementById('pr_name').value,assigned_rank:(document.getElementById('pr_rank')||{}).value||'',multikey_pool:mkRaw.startsWith('mk:')?mkRaw.slice(3):'',assigned_telegram_id:document.getElementById('pr_tg').value})});
   const d=await r.json().catch(()=>({})); if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
-  notify('Добавлено моделей: '+(d.added||0)); loadModels();
+  notify('✓ Добавлено моделей: '+(d.added||0)); loadModels();
 }
 async function saveModel(){
   const editId=document.getElementById('m_edit_id').value.trim();
   const mid=document.getElementById('m_id').value.trim(); if(!mid){notify('✕ Введите ID модели!',true);return;}
-  const payload={display_name:document.getElementById('m_name').value,model_id:mid,provider:document.getElementById('m_prov').value,assigned_telegram_id:document.getElementById('m_tg').value};
+  const mkRaw=(document.getElementById('m_mk')||{}).value||'';
+  const payload={display_name:document.getElementById('m_name').value,model_id:mid,provider:document.getElementById('m_prov').value,upstream_model:document.getElementById('m_up').value,multikey_pool:mkRaw.startsWith('mk:')?mkRaw.slice(3):'',key_id:mkRaw.startsWith('pk:')?mkRaw.slice(3):'',assigned_rank:document.getElementById('m_rank').value,assigned_telegram_id:document.getElementById('m_tg').value};
   const r=editId
     ? await fetch('/admin/models/'+editId,{method:'PATCH',headers:H(),body:JSON.stringify(payload)})
     : await fetch('/admin/models',{method:'POST',headers:H(),body:JSON.stringify(payload)});
   if(!r.ok){notify('✕ Ошибка сохранения модели',true);return;}
-  cancelEditModel(); notify(editId?'✓ Модель обновлена!':'✓ Модель добавлена!'); loadModels();
+  cancelEditModel(); notify('✓ Маршрут модели сохранён!'); loadModels();
 }
 async function toggleM(id,st){await fetch('/admin/models/'+id+'/toggle',{method:'POST',headers:H(),body:JSON.stringify({is_active:st})});loadModels();}
 async function delM(id){await fetch('/admin/models/'+id,{method:'DELETE',headers:H()});notify('Удалена');loadModels();}
@@ -455,16 +726,53 @@ async function loadChat(){
 }
 function setUiLang(lang){
   const T={
-    ru:{nav:['Обзор и логи','API-ключи','Модели и шаблоны','Пользователи и ранги','Автообновления','Чат и Рассылка'],refresh:'Обновить всё',logout:'Выйти'},
-    uk:{nav:['Огляд і логи','API-ключі','Моделі та шаблони','Користувачі і ранги','Автооновлення','Чат і Розсилка'],refresh:'Оновити все',logout:'Вийти'},
-    en:{nav:['Overview & Logs','API Keys','Models & Presets','Users & Ranks','Auto Updates','Chat & Broadcast'],refresh:'Refresh All',logout:'Log Out'},
-    tr:{nav:['Genel Bakış ve Loglar','API Anahtarları','Modeller ve Şablonlar','Kullanıcılar ve Rütbeler','Otomatik Güncelleme','Sohbet ve Duyuru'],refresh:'Tümünü Yenile',logout:'Çıkış Yap'}
+    ru:{
+      nav:['Обзор и логи','API-ключи и Мульти-кей','Свои модели и маршруты','Пользователи и ранги','Автообновления','Чат и Рассылка'],
+      stats:['Пользователей','API-ключей','Моделей','Сообщений'],
+      refresh:'Обновить всё',logout:'Выйти',
+      loginSub:'Вход только для Владельца и Админов',
+      oneClick:'◈ Войти через @Renikaibot (1 клик)',
+      chatPh:'Написать сообщение в Telegram...',send:'Отправить',bcSend:'Отправить всем'
+    },
+    uk:{
+      nav:['Огляд і логи','API-ключі та Мульти-кей','Свої моделі й маршрути','Користувачі і ранги','Автооновлення','Чат і Розсилка'],
+      stats:['Користувачів','API-ключів','Моделей','Повідомлень'],
+      refresh:'Оновити все',logout:'Вийти',
+      loginSub:'Вхід лише для Власника й Адмінів',
+      oneClick:'◈ Увійти через @Renikaibot (1 клік)',
+      chatPh:'Написати повідомлення в Telegram...',send:'Надіслати',bcSend:'Надіслати всім'
+    },
+    en:{
+      nav:['Overview & Logs','API Keys & Multi-Key','Custom Models & Routes','Users & Ranks','Auto Updates','Chat & Broadcast'],
+      stats:['Users','API Keys','Models','Messages'],
+      refresh:'Refresh All',logout:'Log Out',
+      loginSub:'Owner & Admin access only',
+      oneClick:'◈ Sign in via @Renikaibot (1 click)',
+      chatPh:'Write a message to Telegram...',send:'Send',bcSend:'Broadcast All'
+    },
+    tr:{
+      nav:['Genel Bakış ve Loglar','API Anahtarları ve Çoklu Anahtar','Özel Modeller ve Yönlendirme','Kullanıcılar ve Rütbeler','Otomatik Güncelleme','Sohbet ve Duyuru'],
+      stats:['Kullanıcılar','API Anahtarları','Modeller','Mesajlar'],
+      refresh:'Tümünü Yenile',logout:'Çıkış Yap',
+      loginSub:'Yalnızca Sahip ve Yöneticiler',
+      oneClick:'◈ @Renikaibot ile Giriş (Tek Tık)',
+      chatPh:'Telegram mesajı yazın...',send:'Gönder',bcSend:'Herkese Gönder'
+    }
   };
   const d=T[lang]||T.ru;
+  try{localStorage.setItem('renik_admin_lang',lang||'ru');}catch(_){}
+  const sel=document.getElementById('uiLang'); if(sel&&sel.value!==lang)sel.value=lang;
   document.querySelectorAll('.nav').forEach((n,i)=>{if(d.nav[i])n.innerText=d.nav[i];});
+  document.querySelectorAll('.stats .stat .k').forEach((k,i)=>{if(d.stats[i])k.innerText=d.stats[i];});
   const ref=document.querySelector('.topbar .ghost'); if(ref)ref.innerText=d.refresh;
   const out=document.querySelector('.side-foot .danger'); if(out)out.innerText=d.logout;
+  const sub=document.querySelector('.login-card .brand-sub'); if(sub)sub.innerText=d.loginSub;
+  const oc=document.querySelector('.login-card button[onclick*="startOneClickTgLogin"]'); if(oc)oc.innerText=d.oneClick;
+  const ctxt=document.getElementById('c_txt'); if(ctxt)ctxt.placeholder=d.chatPh;
+  const sbtn=document.querySelector('#pane-chat button[onclick*="sendChatMsg"]'); if(sbtn)sbtn.innerText=d.send;
+  const bbtn=document.querySelector('#pane-chat button[onclick*="sendBroadcast"]'); if(bbtn)bbtn.innerText=d.bcSend;
 }
+(()=>{try{const l=localStorage.getItem('renik_admin_lang');if(l)setUiLang(l);}catch(_){}})();
 async function sendChatMsg(){const tg=document.getElementById('c_tg').value.trim(),txt=document.getElementById('c_txt').value.trim();if(!tg||!txt){notify('✕ Укажите ID и текст',true);return;}const r=await fetch('/admin/chat/send',{method:'POST',headers:H(),body:JSON.stringify({telegram_id:tg,text:txt})});const d=await r.json().catch(()=>({}));if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}document.getElementById('c_txt').value='';notify('✓ Отправлено!');loadChat();}
 async function sendBroadcast(){const txt=document.getElementById('bc_txt').value.trim();if(!txt){notify('✕ Введите текст рассылки',true);return;}const r=await fetch('/admin/chat/broadcast',{method:'POST',headers:H(),body:JSON.stringify({text:txt})});const d=await r.json().catch(()=>({}));if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}document.getElementById('bc_txt').value='';notify('Рассылка: '+d.sent+' доставлено');loadChat();}
 if(ADMIN_TOK){enterAdmin(ADMIN_TOK,'Сессия восстановлена');}

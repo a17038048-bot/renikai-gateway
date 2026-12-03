@@ -19,11 +19,12 @@ import asyncio
 import os
 import secrets
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 from core_services import (
     MODEL_PRESETS,
@@ -33,6 +34,7 @@ from core_services import (
     GitHubPrivateReleaseProxy,
     MasterKeyPool,
     ProviderKeyRecord,
+    RouteCandidate,
     SlidingWindowLimiter,
     SupabaseRestClient,
     VirtualKeyRecord,
@@ -42,6 +44,8 @@ from core_services import (
 )
 
 UPSTREAM_BASE = os.environ.get("UPSTREAM_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+_CUSTOM_PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+DEFAULT_CLEAN_BASE_URL = "https://renikai.pages.dev"
 MASTER_API_KEY = os.environ.get("MASTER_API_KEY", "").strip()
 master_pool = MasterKeyPool.from_env_string(MASTER_API_KEY)
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
@@ -88,6 +92,77 @@ CHAT_MESSAGES: List[Dict[str, Any]] = []
 ADMIN_TG_SESSIONS: Dict[str, Dict[str, Any]] = {}
 _TG_SUPPORT_WAIT: set[int] = set()
 _TG_USER_LANG: Dict[int, str] = {}
+_TG_LANG_FILE = Path(os.environ.get("TEMP", "/tmp")) / "renik_tg_langs.json"
+
+
+def _norm_tg_lang(code: str) -> str:
+    raw = str(code or "").strip().lower().replace("_", "-")
+    base = raw.split("-", 1)[0]
+    if base in ("uk", "ua"):
+        return "uk"
+    if base == "en":
+        return "en"
+    if base == "tr":
+        return "tr"
+    if base == "ru":
+        return "ru"
+    return "ru"
+
+
+def _load_tg_langs() -> None:
+    import json as _json
+    try:
+        if _TG_LANG_FILE.is_file():
+            raw = _json.loads(_TG_LANG_FILE.read_text("utf-8"))
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if str(k).lstrip("-").isdigit() and v in ("ru", "uk", "en", "tr"):
+                        _TG_USER_LANG[int(k)] = v
+    except Exception:
+        pass
+
+
+def _save_tg_lang(tg_id: int, lang: str) -> str:
+    import json as _json
+    norm = _norm_tg_lang(lang)
+    _TG_USER_LANG[int(tg_id)] = norm
+    try:
+        _TG_LANG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _TG_LANG_FILE.write_text(
+            _json.dumps({str(k): v for k, v in _TG_USER_LANG.items()}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+    return norm
+
+
+def _get_tg_lang(tg_id: Optional[int], fallback_code: str = "") -> str:
+    if tg_id is not None and int(tg_id) in _TG_USER_LANG:
+        return _TG_USER_LANG[int(tg_id)]
+    if fallback_code:
+        guessed = _norm_tg_lang(fallback_code)
+        if tg_id is not None:
+            _TG_USER_LANG[int(tg_id)] = guessed
+        return guessed
+    return "ru"
+
+
+_load_tg_langs()
+
+_TG_RANK_TITLES: Dict[str, Dict[str, str]] = {
+    "owner": {"ru": "👑 Владелец", "uk": "👑 Власник", "en": "👑 Owner", "tr": "👑 Sahip"},
+    "admin": {"ru": "🛡️ Админ", "uk": "🛡️ Адмін", "en": "🛡️ Admin", "tr": "🛡️ Yönetici"},
+    "tester": {"ru": "🧪 Тестер", "uk": "🧪 Тестер", "en": "🧪 Tester", "tr": "🧪 Test Uzmanı"},
+    "premium": {"ru": "💎 Премиум", "uk": "💎 Преміум", "en": "💎 Premium", "tr": "💎 Premium"},
+    "user": {"ru": "👤 Пользователь", "uk": "👤 Користувач", "en": "👤 User", "tr": "👤 Kullanıcı"},
+}
+
+
+def _tg_rank_title(rank: str, lang: str = "ru") -> str:
+    rk = rank if rank in _TG_RANK_TITLES else "user"
+    lc = lang if lang in ("ru", "uk", "en", "tr") else "ru"
+    return _TG_RANK_TITLES[rk].get(lc) or RANKS_CONFIG.get(rk, RANKS_CONFIG["user"])["title"]
 
 RENIK_IDENTITY_SYSTEM_PROMPT = (
     "Ты — Renik (RenikAI), интеллектуальный ИИ-ассистент. "
@@ -125,56 +200,335 @@ async def _get_tg_rank(tg_id: Optional[int]) -> str:
     )
 
 
+def _public_base_url(request: Optional[Request] = None) -> str:
+    if _CUSTOM_PUBLIC_BASE_URL:
+        return _CUSTOM_PUBLIC_BASE_URL
+    if request is not None:
+        fwd_host = str(request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+        fwd_proto = str(request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+        if fwd_host and "-gateway.onrender.com" not in fwd_host.lower():
+            return f"{fwd_proto}://{fwd_host}".rstrip("/")
+    return DEFAULT_CLEAN_BASE_URL
+
+
+def _public_v1_url(request: Optional[Request] = None) -> str:
+    base = _public_base_url(request).rstrip("/")
+    return base if base.endswith("/v1") else f"{base}/v1"
+
+
 def _is_maintenance_bypass(rank: str) -> bool:
     return rank in ("owner", "admin", "tester")
 
 
-def _tg_menu_markup(rank: str = "user", lang: str = "ru") -> Dict[str, Any]:
-    if lang == "tr":
-        rows = [
-            [
-                {"text": "◈ Profil ve Limitler", "callback_data": "act:status"},
-                {"text": "⚿ Giriş Kodu (PC)", "callback_data": "act:login"},
-            ],
-        ]
-        if rank in ("owner", "admin"):
-            rows.append([
-                {"text": "◎ Modeller ve Anahtarlar", "callback_data": "act:mykey"},
-                {"text": "↻ Güncellemeler", "callback_data": "act:update"},
-            ])
-            rows.append([
-                {"text": "▤ Site ve Admin", "callback_data": "act:panel"},
-                {"text": "◇ Yöneticiye Yaz", "callback_data": "act:support"},
-            ])
-        else:
-            rows.append([
-                {"text": "↻ Güncellemeler", "callback_data": "act:update"},
-                {"text": "◇ Yöneticiye Yaz", "callback_data": "act:support"},
-            ])
-        rows.append([{"text": "◈ Dil: Türkçe (RU/UK/EN/TR)", "callback_data": "act:lang"}])
-        return {"inline_keyboard": rows}
+_TG_MENU_LABELS: Dict[str, Dict[str, str]] = {
+    "ru": {
+        "status": "◈ Профиль и лимиты",
+        "login": "⚿ Код входа (ПК)",
+        "mykey": "◎ Модели и ключи",
+        "update": "↻ Обновления",
+        "panel": "▤ Сайт и Админка",
+        "support": "◇ Написать админу",
+        "lang": "◈ Язык: Русский (RU/UK/EN/TR)",
+    },
+    "uk": {
+        "status": "◈ Профіль і ліміти",
+        "login": "⚿ Код входу (ПК)",
+        "mykey": "◎ Моделі та ключі",
+        "update": "↻ Оновлення",
+        "panel": "▤ Сайт і Адмінка",
+        "support": "◇ Написати адміну",
+        "lang": "◈ Мова: Українська (RU/UK/EN/TR)",
+    },
+    "en": {
+        "status": "◈ Profile & Limits",
+        "login": "⚿ Login Code (PC)",
+        "mykey": "◎ Models & Keys",
+        "update": "↻ Updates",
+        "panel": "▤ Website & Admin",
+        "support": "◇ Message Admin",
+        "lang": "◈ Language: English (RU/UK/EN/TR)",
+    },
+    "tr": {
+        "status": "◈ Profil ve Limitler",
+        "login": "⚿ Giriş Kodu (PC)",
+        "mykey": "◎ Modeller ve Anahtarlar",
+        "update": "↻ Güncellemeler",
+        "panel": "▤ Site ve Admin",
+        "support": "◇ Yöneticiye Yaz",
+        "lang": "◈ Dil: Türkçe (RU/UK/EN/TR)",
+    },
+}
 
-    rows = [
+_TG_TEXTS: Dict[str, Dict[str, str]] = {
+    "ru": {
+        "maint": "🔧 Ведутся технические работы. Попробуйте чуть позже.",
+        "lang_prompt": "<b>◈ Выберите язык / Оберіть мову / Language / Dil:</b>",
+        "lang_done": "✓ Язык установлен: <b>Русский</b>",
+        "menu_title": "<b>⚡ RenikAI — Главное меню</b>",
+        "welcome_title": "<b>👋 Добро пожаловать в RenikAI!</b>",
+        "profile_lbl": "Профиль",
+        "models_avail": "Доступно моделей",
+        "choose_btn": "Выберите действие кнопками ниже:",
+        "your_rank": "Ваш ранг",
+        "reg_code": "Ваш код регистрации",
+        "enter_in_app": "Введите <b>@username (или ID) + код</b> в программе <b>RenikAI</b>:",
+        "login_code_title": "<b>🔑 Код для входа в RenikAI:</b>",
+        "login_hint": "<i>Введите этот 6-значный код в программе RenikAI.</i>",
+        "login_err": "❌ Ошибка генерации кода",
+        "admin_only": "✕ Раздел «Модели и ключи» доступен только Владельцу и Админам.",
+        "keys_hdr": "<b>◎ Управление моделями и ключами</b>",
+        "api_keys_lbl": "API-ключи",
+        "no_keys": "  <i>Нет добавленных ключей.</i>",
+        "models_lbl": "Модели",
+        "no_models_auto": "  <i>Нет добавленных моделей (используется авто-выбор бесплатных).</i>",
+        "edit_in_ui": "Добавить или изменить модели можно в админке:",
+        "keys_err": "✕ Ошибка загрузки ключей/моделей",
+        "profile_hdr": "<b>👤 Профиль RenikAI</b>",
+        "account_lbl": "Аккаунт",
+        "rank_lbl": "Ранг",
+        "tokens_today": "Токенов сегодня",
+        "unlimited": "Безлимит ♾️",
+        "limit_today": "Лимит сегодня",
+        "keys_word": "Ключи",
+        "personal_word": "личных",
+        "shared_word": "общих",
+        "avail_models_hdr": "Доступные модели",
+        "no_models_yet": "  <i>Модели ещё не добавлены.</i>",
+        "and_more": "  <i>… и ещё {n}</i>",
+        "profile_err": "❌ Ошибка загрузки профиля",
+        "upd_latest_hdr": "<b>🔄 Последнее обновление RenikAI</b>",
+        "upd_ver": "Версия",
+        "upd_file": "Файл",
+        "upd_desc": "Описание",
+        "upd_notes_def": "Улучшения и исправления",
+        "upd_dl": "Скачать",
+        "upd_hdr": "<b>🔄 Обновления RenikAI</b>",
+        "upd_site_txt": "Последний установщик и релизы:",
+        "upd_site_short": "🌐 Сайт загрузок:",
+        "panel_hdr": "<b>🌐 Сайт и Панель управления RenikAI</b>",
+        "panel_site": "Публичный сайт",
+        "panel_admin": "Web-админка (ключи и модели)",
+        "panel_health": "Статус сервера",
+        "sup_hdr": "<b>◇ Обращение к администратору</b>",
+        "sup_body": "Напишите ваше сообщение следующим текстом — оно сразу попадёт в админ-панель.\nВаш Telegram ID: <code>{tg_id}</code>",
+        "sup_sent": "✓ Ваше сообщение отправлено администратору RenikAI. Ожидайте ответа прямо здесь.",
+        "quota_out": "✕ Дневной лимит токенов исчерпан.",
+        "no_active_keys": "✕ Нет активных API-ключей. Добавьте ключ в админке /ui.",
+        "model_fail": "✕ Модель не ответила",
+        "admin_expired": "⏱️ Ссылка для входа устарела. Нажмите «Войти через @Renikaibot» ещё раз.",
+        "admin_denied": "⛔ Доступ запрещён! Ваш ранг: <b>{rank}</b>. Нужен ранг Владелец или Админ.",
+        "admin_ok": "✅ <b>Вход в RenikAI Control Center подтверждён!</b>\nПрофиль: <code>@{user}</code> ({rank})\n\nВозвращайтесь в браузер — панель откроется автоматически.",
+    },
+    "uk": {
+        "maint": "🔧 Тривають технічні роботи. Спробуйте трохи пізніше.",
+        "lang_prompt": "<b>◈ Оберіть мову / Выберите язык / Language / Dil:</b>",
+        "lang_done": "✓ Мову встановлено: <b>Українська</b>",
+        "menu_title": "<b>⚡ RenikAI — Головне меню</b>",
+        "welcome_title": "<b>👋 Ласкаво просимо до RenikAI!</b>",
+        "profile_lbl": "Профіль",
+        "models_avail": "Доступно моделей",
+        "choose_btn": "Оберіть дію кнопками нижче:",
+        "your_rank": "Ваш ранг",
+        "reg_code": "Ваш код реєстрації",
+        "enter_in_app": "Введіть <b>@username (або ID) + код</b> у програмі <b>RenikAI</b>:",
+        "login_code_title": "<b>🔑 Код для входу в RenikAI:</b>",
+        "login_hint": "<i>Введіть цей 6-значний код у програмі RenikAI.</i>",
+        "login_err": "❌ Помилка генерації коду",
+        "admin_only": "✕ Розділ «Моделі та ключі» доступний лише Власнику й Адмінам.",
+        "keys_hdr": "<b>◎ Керування моделями та ключами</b>",
+        "api_keys_lbl": "API-ключі",
+        "no_keys": "  <i>Немає доданих ключів.</i>",
+        "models_lbl": "Моделі",
+        "no_models_auto": "  <i>Немає доданих моделей (використовується автовибір безкоштовних).</i>",
+        "edit_in_ui": "Додати або змінити моделі можна в адмінці:",
+        "keys_err": "✕ Помилка завантаження ключів/моделей",
+        "profile_hdr": "<b>👤 Профіль RenikAI</b>",
+        "account_lbl": "Акаунт",
+        "rank_lbl": "Ранг",
+        "tokens_today": "Токенів сьогодні",
+        "unlimited": "Безліміт ♾️",
+        "limit_today": "Ліміт сьогодні",
+        "keys_word": "Ключі",
+        "personal_word": "особистих",
+        "shared_word": "спільних",
+        "avail_models_hdr": "Доступні моделі",
+        "no_models_yet": "  <i>Моделі ще не додані.</i>",
+        "and_more": "  <i>… і ще {n}</i>",
+        "profile_err": "❌ Помилка завантаження профілю",
+        "upd_latest_hdr": "<b>🔄 Останнє оновлення RenikAI</b>",
+        "upd_ver": "Версія",
+        "upd_file": "Файл",
+        "upd_desc": "Опис",
+        "upd_notes_def": "Покращення та виправлення",
+        "upd_dl": "Завантажити",
+        "upd_hdr": "<b>🔄 Оновлення RenikAI</b>",
+        "upd_site_txt": "Останній інсталятор і релізи:",
+        "upd_site_short": "🌐 Сайт завантажень:",
+        "panel_hdr": "<b>🌐 Сайт і Панель керування RenikAI</b>",
+        "panel_site": "Публічний сайт",
+        "panel_admin": "Web-адмінка (ключі й моделі)",
+        "panel_health": "Статус сервера",
+        "sup_hdr": "<b>◇ Звернення до адміністратора</b>",
+        "sup_body": "Напишіть ваше повідомлення наступним текстом — воно одразу потрапить до адмін-панелі.\nВаш Telegram ID: <code>{tg_id}</code>",
+        "sup_sent": "✓ Ваше повідомлення надіслано адміністратору RenikAI. Очікуйте відповідь просто тут.",
+        "quota_out": "✕ Денний ліміт токенів вичерпано.",
+        "no_active_keys": "✕ Немає активних API-ключів. Додайте ключ в адмінці /ui.",
+        "model_fail": "✕ Модель не відповіла",
+        "admin_expired": "⏱️ Посилання для входу застаріло. Натисніть «Увійти через @Renikaibot» ще раз.",
+        "admin_denied": "⛔ Доступ заборонено! Ваш ранг: <b>{rank}</b>. Потрібен ранг Власник або Адмін.",
+        "admin_ok": "✅ <b>Вхід у RenikAI Control Center підтверджено!</b>\nПрофіль: <code>@{user}</code> ({rank})\n\nПовертайтеся до браузера — панель відкриється автоматично.",
+    },
+    "en": {
+        "maint": "🔧 Maintenance is in progress. Please try again later.",
+        "lang_prompt": "<b>◈ Choose language / Выберите язык / Оберіть мову / Dil:</b>",
+        "lang_done": "✓ Language set to <b>English</b>",
+        "menu_title": "<b>⚡ RenikAI — Main Menu</b>",
+        "welcome_title": "<b>👋 Welcome to RenikAI!</b>",
+        "profile_lbl": "Profile",
+        "models_avail": "Available models",
+        "choose_btn": "Choose an action below:",
+        "your_rank": "Your rank",
+        "reg_code": "Registration code",
+        "enter_in_app": "Enter <b>@username (or ID) + code</b> in the <b>RenikAI</b> desktop app:",
+        "login_code_title": "<b>🔑 RenikAI Login Code:</b>",
+        "login_hint": "<i>Enter this 6-digit code in the RenikAI desktop app.</i>",
+        "login_err": "❌ Failed to generate code",
+        "admin_only": "✕ Models & Keys section is available only for Owner and Admins.",
+        "keys_hdr": "<b>◎ Models & Keys Management</b>",
+        "api_keys_lbl": "API Keys",
+        "no_keys": "  <i>No keys added yet.</i>",
+        "models_lbl": "Models",
+        "no_models_auto": "  <i>No models added (auto-selecting free models).</i>",
+        "edit_in_ui": "Add or manage models in the Web Admin UI:",
+        "keys_err": "✕ Failed to load keys/models",
+        "profile_hdr": "<b>👤 RenikAI Profile</b>",
+        "account_lbl": "Account",
+        "rank_lbl": "Rank",
+        "tokens_today": "Tokens today",
+        "unlimited": "Unlimited ♾️",
+        "limit_today": "Daily limit",
+        "keys_word": "Keys",
+        "personal_word": "personal",
+        "shared_word": "shared",
+        "avail_models_hdr": "Available models",
+        "no_models_yet": "  <i>No models added yet.</i>",
+        "and_more": "  <i>… and {n} more</i>",
+        "profile_err": "❌ Failed to load profile",
+        "upd_latest_hdr": "<b>🔄 Latest RenikAI Update</b>",
+        "upd_ver": "Version",
+        "upd_file": "File",
+        "upd_desc": "Notes",
+        "upd_notes_def": "Improvements and bug fixes",
+        "upd_dl": "Download",
+        "upd_hdr": "<b>🔄 RenikAI Updates</b>",
+        "upd_site_txt": "Latest installer and releases:",
+        "upd_site_short": "🌐 Downloads:",
+        "panel_hdr": "<b>🌐 RenikAI Website & Control Center</b>",
+        "panel_site": "Public Website",
+        "panel_admin": "Web Admin (Keys & Models)",
+        "panel_health": "Server Health",
+        "sup_hdr": "<b>◇ Message Administrator</b>",
+        "sup_body": "Send your message next — it will go straight to the admin panel.\nYour Telegram ID: <code>{tg_id}</code>",
+        "sup_sent": "✓ Your message has been sent to the RenikAI administrator. Wait for a reply here.",
+        "quota_out": "✕ Daily token limit reached.",
+        "no_active_keys": "✕ No active API keys. Add a key in Web Admin /ui.",
+        "model_fail": "✕ Model failed to respond",
+        "admin_expired": "⏱️ Login link expired. Click “Sign in via @Renikaibot” again.",
+        "admin_denied": "⛔ Access denied! Your rank is <b>{rank}</b>. Owner or Admin is required.",
+        "admin_ok": "✅ <b>Signed in to RenikAI Control Center!</b>\nProfile: <code>@{user}</code> ({rank})\n\nReturn to your browser — the panel will open automatically.",
+    },
+    "tr": {
+        "maint": "🔧 Bakım çalışması devam ediyor. Lütfen daha sonra tekrar deneyin.",
+        "lang_prompt": "<b>◈ Dil seçin / Выберите язык / Оберіть мову / Language:</b>",
+        "lang_done": "✓ Dil ayarlandı: <b>Türkçe</b>",
+        "menu_title": "<b>⚡ RenikAI — Ana Menü</b>",
+        "welcome_title": "<b>👋 RenikAI'ye Hoş Geldiniz!</b>",
+        "profile_lbl": "Profil",
+        "models_avail": "Kullanılabilir modeller",
+        "choose_btn": "Aşağıdaki butonlardan bir işlem seçin:",
+        "your_rank": "Rütbeniz",
+        "reg_code": "Kayıt kodunuz",
+        "enter_in_app": "<b>RenikAI</b> programında <b>@kullanıcıadı (veya ID) + kodu</b> girin:",
+        "login_code_title": "<b>🔑 RenikAI Giriş Kodu:</b>",
+        "login_hint": "<i>Bu 6 haneli kodu RenikAI programına girin.</i>",
+        "login_err": "❌ Kod oluşturulamadı",
+        "admin_only": "✕ Modeller ve Anahtarlar bölümü sadece Sahip ve Yöneticiler içindir.",
+        "keys_hdr": "<b>◎ Modeller ve Anahtarlar Yönetimi</b>",
+        "api_keys_lbl": "API Anahtarları",
+        "no_keys": "  <i>Henüz anahtar eklenmedi.</i>",
+        "models_lbl": "Modeller",
+        "no_models_auto": "  <i>Model eklenmedi (ücretsiz modeller otomatik seçiliyor).</i>",
+        "edit_in_ui": "Modelleri Web Admin panelinden ekleyebilirsiniz:",
+        "keys_err": "✕ Anahtarlar/modeller yüklenemedi",
+        "profile_hdr": "<b>👤 RenikAI Profili</b>",
+        "account_lbl": "Hesap",
+        "rank_lbl": "Rütbe",
+        "tokens_today": "Bugünkü token",
+        "unlimited": "Sınırsız ♾️",
+        "limit_today": "Günlük limit",
+        "keys_word": "Anahtarlar",
+        "personal_word": "kişisel",
+        "shared_word": "ortak",
+        "avail_models_hdr": "Kullanılabilir modeller",
+        "no_models_yet": "  <i>Henüz model eklenmedi.</i>",
+        "and_more": "  <i>… ve {n} daha</i>",
+        "profile_err": "❌ Profil yüklenemedi",
+        "upd_latest_hdr": "<b>🔄 Son RenikAI Güncellemesi</b>",
+        "upd_ver": "Sürüm",
+        "upd_file": "Dosya",
+        "upd_desc": "Açıklama",
+        "upd_notes_def": "İyileştirmeler ve hata düzeltmeleri",
+        "upd_dl": "İndir",
+        "upd_hdr": "<b>🔄 RenikAI Güncellemeleri</b>",
+        "upd_site_txt": "Son kurulum dosyası ve sürümler:",
+        "upd_site_short": "🌐 İndirme sitesi:",
+        "panel_hdr": "<b>🌐 RenikAI Web Sitesi ve Yönetim Paneli</b>",
+        "panel_site": "Web Sitesi",
+        "panel_admin": "Web Admin (Anahtarlar & Modeller)",
+        "panel_health": "Sunucu Durumu",
+        "sup_hdr": "<b>◇ Yöneticiye Mesaj</b>",
+        "sup_body": "Mesajınızı bir sonraki iletide yazın — doğrudan yönetim paneline iletilir.\nTelegram ID'niz: <code>{tg_id}</code>",
+        "sup_sent": "✓ Mesajınız RenikAI yöneticisine iletildi. Yanıtı buradan bekleyin.",
+        "quota_out": "✕ Günlük token limiti doldu.",
+        "no_active_keys": "✕ Aktif API anahtarı yok. /ui yönetim panelinden anahtar ekleyin.",
+        "model_fail": "✕ Model yanıt vermedi",
+        "admin_expired": "⏱️ Giriş bağlantısının süresi doldu. Tekrar “@Renikaibot ile Giriş Yap” butonuna basın.",
+        "admin_denied": "⛔ Erişim reddedildi! Rütbeniz: <b>{rank}</b>. Sahip veya Yönetici gerekir.",
+        "admin_ok": "✅ <b>RenikAI Control Center girişi onaylandı!</b>\nProfil: <code>@{user}</code> ({rank})\n\nTarayıcıya dönün — panel otomatik açılacaktır.",
+    },
+}
+
+
+def _tg_t(lang: str, key: str, **fmt: Any) -> str:
+    lc = lang if lang in _TG_TEXTS else "ru"
+    tpl = _TG_TEXTS[lc].get(key) or _TG_TEXTS["ru"].get(key, key)
+    return tpl.format(**fmt) if fmt else tpl
+
+
+def _tg_menu_markup(rank: str = "user", lang: str = "ru") -> Dict[str, Any]:
+    lc = lang if lang in _TG_MENU_LABELS else "ru"
+    lbl = _TG_MENU_LABELS[lc]
+    rows: List[List[Dict[str, str]]] = [
         [
-            {"text": "◈ Профиль и лимиты", "callback_data": "act:status"},
-            {"text": "⚿ Код входа (ПК)", "callback_data": "act:login"},
+            {"text": lbl["status"], "callback_data": "act:status"},
+            {"text": lbl["login"], "callback_data": "act:login"},
         ],
     ]
     if rank in ("owner", "admin"):
         rows.append([
-            {"text": "◎ Модели и ключи", "callback_data": "act:mykey"},
-            {"text": "↻ Обновления", "callback_data": "act:update"},
+            {"text": lbl["mykey"], "callback_data": "act:mykey"},
+            {"text": lbl["update"], "callback_data": "act:update"},
         ])
         rows.append([
-            {"text": "▤ Сайт и Админка", "callback_data": "act:panel"},
-            {"text": "◇ Написать админу", "callback_data": "act:support"},
+            {"text": lbl["panel"], "callback_data": "act:panel"},
+            {"text": lbl["support"], "callback_data": "act:support"},
         ])
     else:
         rows.append([
-            {"text": "↻ Обновления", "callback_data": "act:update"},
-            {"text": "◇ Написать админу", "callback_data": "act:support"},
+            {"text": lbl["update"], "callback_data": "act:update"},
+            {"text": lbl["support"], "callback_data": "act:support"},
         ])
-    rows.append([{"text": "◈ Язык / Dil (RU/UK/EN/TR)", "callback_data": "act:lang"}])
+    rows.append([{"text": lbl["lang"], "callback_data": "act:lang"}])
     return {"inline_keyboard": rows}
 
 
@@ -182,19 +536,21 @@ def _tg_text_to_action(text: str) -> Optional[str]:
     low = str(text or "").strip().lower()
     if not low:
         return None
-    if any(k in low for k in ("профіль", "профиль", "profile", "статус", "лимит", "ліміт")):
+    if any(k in low for k in ("профіль", "профиль", "profile", "profil", "статус", "лимит", "ліміт", "limit")):
         return "status"
-    if any(k in low for k in ("код", "вход", "вхід", "войти", "увійти", "login")):
+    if any(k in low for k in ("код", "вход", "вхід", "войти", "увійти", "login", "giriş", "kodu")):
         return "login"
-    if any(k in low for k in ("модел", "ключ", "провайдер", "mykey")):
+    if any(k in low for k in ("модел", "ключ", "провайдер", "mykey", "model", "anahtar", "key")):
         return "mykey"
-    if any(k in low for k in ("обнов", "онов", "update", "верси")):
+    if any(k in low for k in ("обнов", "онов", "update", "верси", "güncelleme")):
         return "update"
-    if any(k in low for k in ("сайт", "админ", "адмін", "панел", "panel")):
+    if any(k in low for k in ("сайт", "админ", "адмін", "панел", "panel", "website", "site")):
         return "panel"
-    if any(k in low for k in ("поддерж", "підтрим", "помощ", "допомог", "support")):
+    if any(k in low for k in ("поддерж", "підтрим", "помощ", "допомог", "support", "message admin", "yönetici", "адміну", "админу")):
         return "support"
-    if low in ("меню", "menu", "старт", "start", "главная", "головна"):
+    if low in ("язык", "мова", "language", "dil", "lang"):
+        return "lang"
+    if low in ("меню", "menu", "старт", "start", "главная", "головна", "ana menü"):
         return "start"
     return None
 
@@ -219,6 +575,21 @@ async def _tg_send(
         pass
 
 
+def _tg_safe_caption(text: str, limit: int = 980) -> str:
+    raw = str(text or "")
+    if len(raw) <= limit:
+        return raw
+    kept: List[str] = []
+    cur = 0
+    for line in raw.splitlines():
+        add = len(line) + (1 if kept else 0)
+        if cur + add > limit:
+            break
+        kept.append(line)
+        cur += add
+    return "\n".join(kept) if kept else raw[:limit].rsplit("<", 1)[0]
+
+
 async def _tg_send_photo(
     cli: httpx.AsyncClient,
     chat_id: int,
@@ -228,13 +599,13 @@ async def _tg_send_photo(
 ) -> bool:
     if not TELEGRAM_BOT_TOKEN:
         return False
-    from pathlib import Path
     import json as _json
     rk = rank if rank in ("owner", "admin", "tester", "premium", "user") else "user"
-    img_path = Path(__file__).with_name("assets") / "ranks" / f"{rk}.jpg"
+    img_path = Path(__file__).resolve().with_name("assets") / "ranks" / f"{rk}.jpg"
     if not img_path.is_file():
         return False
-    data: Dict[str, Any] = {"chat_id": str(chat_id), "caption": caption[:1024], "parse_mode": "HTML"}
+    safe_cap = _tg_safe_caption(caption, 980)
+    data: Dict[str, Any] = {"chat_id": str(chat_id), "caption": safe_cap, "parse_mode": "HTML"}
     if reply_markup:
         data["reply_markup"] = _json.dumps(reply_markup)
     try:
@@ -256,19 +627,20 @@ async def _tg_handle_action(
     username: str,
     first_name: str,
     action: str,
+    lang_hint: str = "",
 ) -> None:
     rank = await _get_tg_rank(int(tg_id))
-    lang = _TG_USER_LANG.get(int(tg_id), "ru")
+    lang = _get_tg_lang(int(tg_id), lang_hint)
     menu = _tg_menu_markup(rank, lang)
     if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rank):
-        await _tg_send(cli, chat_id, str(MAINTENANCE_STATE.get("message") or "🔧 Ведутся технические работы."))
+        await _tg_send(cli, chat_id, str(MAINTENANCE_STATE.get("message") or _tg_t(lang, "maint")))
         return
 
     if action == "lang":
         await _tg_send(
             cli,
             chat_id,
-            "<b>◈ Выберите язык / Dil seçin:</b>",
+            _tg_t(lang, "lang_prompt"),
             reply_markup={
                 "inline_keyboard": [[
                     {"text": "Русский", "callback_data": "setlang:ru"},
@@ -287,33 +659,30 @@ async def _tg_handle_action(
             existing = await db.get_user_by_telegram_id(int(tg_id))
             is_new = existing is None
             await db.ensure_tg_user_registered(int(tg_id), username, first_name, default_rank=default_rk)
-            models = await db.resolve_models_for_user(int(tg_id))
-            rk_title = RANKS_CONFIG.get(rank, RANKS_CONFIG["user"])["title"]
+            models = await db.resolve_models_for_user(int(tg_id), user_rank=rank)
+            rk_title = _tg_rank_title(rank, lang)
             if not is_new:
-                await _tg_send(
-                    cli,
-                    chat_id,
-                    f"<b>⚡ RenikAI — Главное меню</b>\n\n"
-                    f"Профиль: <code>@{username or first_name or tg_id}</code> · {rk_title}\n"
+                caption = (
+                    f"{_tg_t(lang, 'menu_title')}\n\n"
+                    f"{_tg_t(lang, 'profile_lbl')}: <code>@{username or first_name or tg_id}</code> · {rk_title}\n"
                     f"Telegram ID: <code>{tg_id}</code>\n"
-                    f"Доступно моделей: <b>{len(models)}</b>\n\n"
-                    f"Выберите действие кнопками ниже:",
-                    reply_markup=menu,
+                    f"{_tg_t(lang, 'models_avail')}: <b>{len(models)}</b>\n\n"
+                    f"{_tg_t(lang, 'choose_btn')}"
                 )
             else:
                 code = await db.create_tg_auth_code(int(tg_id), username, first_name)
-                await _tg_send(
-                    cli,
-                    chat_id,
-                    f"<b>👋 Добро пожаловать в RenikAI!</b>\n\n"
-                    f"Ваш ранг: <b>{rk_title}</b>\n"
-                    f"Ваш код регистрации: <code>{code}</code>\n"
+                caption = (
+                    f"{_tg_t(lang, 'welcome_title')}\n\n"
+                    f"{_tg_t(lang, 'your_rank')}: <b>{rk_title}</b>\n"
+                    f"{_tg_t(lang, 'reg_code')}: <code>{code}</code>\n"
                     f"Telegram ID: <code>{tg_id}</code>\n\n"
-                    f"Введите <b>@username (или ID) + код</b> в программе <b>RenikAI</b>:",
-                    reply_markup=menu,
+                    f"{_tg_t(lang, 'enter_in_app')}"
                 )
+            sent_photo = await _tg_send_photo(cli, chat_id, rank, caption, reply_markup=menu)
+            if not sent_photo:
+                await _tg_send(cli, chat_id, caption, reply_markup=menu)
         except Exception as exc:
-            await _tg_send(cli, chat_id, f"❌ Ошибка: {exc}", reply_markup=menu)
+            await _tg_send(cli, chat_id, f"❌ {exc}", reply_markup=menu)
 
     elif action in ("login", "register", "code"):
         try:
@@ -321,113 +690,121 @@ async def _tg_handle_action(
             await _tg_send(
                 cli,
                 chat_id,
-                f"<b>🔑 Код для входа в RenikAI:</b> <code>{code}</code>\n"
+                f"{_tg_t(lang, 'login_code_title')} <code>{code}</code>\n"
                 f"Telegram ID: <code>{tg_id}</code>\n\n"
-                f"<i>Введите этот 6-значный код в программе RenikAI.</i>",
+                f"{_tg_t(lang, 'login_hint')}",
                 reply_markup=menu,
             )
         except Exception as exc:
-            await _tg_send(cli, chat_id, f"❌ Ошибка генерации кода: {exc}", reply_markup=menu)
+            await _tg_send(cli, chat_id, f"{_tg_t(lang, 'login_err')}: {exc}", reply_markup=menu)
 
     elif action in ("mykey", "provider"):
         if rank not in ("owner", "admin"):
-            await _tg_send(cli, chat_id, "✕ Раздел «Модели и ключи» доступен только Владельцу и Админам.", reply_markup=menu)
+            await _tg_send(cli, chat_id, _tg_t(lang, "admin_only"), reply_markup=menu)
             return
         try:
             all_keys = await db.list_provider_keys()
             all_models = await db.list_models()
+            on_txt = {"ru": "Вкл", "uk": "Увімк", "en": "On", "tr": "Açık"}.get(lang, "On")
+            off_txt = {"ru": "Пауза", "uk": "Пауза", "en": "Paused", "tr": "Duraklatıldı"}.get(lang, "Paused")
             keys_txt = "\n".join(
                 f"  • <b>{k['provider']}</b> ({k.get('label') or '-'}) — <code>{k['api_key_masked']}</code> "
-                f"[{'Вкл' if k.get('is_active') else 'Пауза'}]"
+                f"[{on_txt if k.get('is_active') else off_txt}]"
                 for k in all_keys[:10]
-            ) or "  <i>Нет добавленных ключей.</i>"
+            ) or _tg_t(lang, "no_keys")
             models_txt = "\n".join(
                 f"  • <b>{m['display_name']}</b> — <code>{m['model_id']}</code> ({m['provider']})"
                 for m in all_models[:12]
-            ) or "  <i>Нет добавленных моделей (используется авто-выбор бесплатных).</i>"
+            ) or _tg_t(lang, "no_models_auto")
             await _tg_send(
                 cli,
                 chat_id,
-                f"<b>◎ Управление моделями и ключами</b>\n"
+                f"{_tg_t(lang, 'keys_hdr')}\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"<b>API-ключи ({len(all_keys)}):</b>\n{keys_txt}\n\n"
-                f"<b>Модели ({len(all_models)}):</b>\n{models_txt}\n\n"
-                f"Добавить или изменить модели можно в админке:\nhttps://renikai-gateway.onrender.com/ui",
+                f"<b>{_tg_t(lang, 'api_keys_lbl')} ({len(all_keys)}):</b>\n{keys_txt}\n\n"
+                f"<b>{_tg_t(lang, 'models_lbl')} ({len(all_models)}):</b>\n{models_txt}\n\n"
+                f"{_tg_t(lang, 'edit_in_ui')}\n{_public_base_url()}/ui",
                 reply_markup=menu,
             )
         except Exception as exc:
-            await _tg_send(cli, chat_id, f"✕ Ошибка загрузки ключей/моделей: {exc}", reply_markup=menu)
+            await _tg_send(cli, chat_id, f"{_tg_t(lang, 'keys_err')}: {exc}", reply_markup=menu)
 
     elif action in ("status", "profile"):
         try:
             existing = await db.get_user_by_telegram_id(int(tg_id))
-            models = await db.resolve_models_for_user(int(tg_id))
-            keys = await db.resolve_provider_keys_for_user(int(tg_id))
+            models = await db.resolve_models_for_user(int(tg_id), user_rank=rank)
+            keys = await db.resolve_provider_keys_for_user(int(tg_id), user_rank=rank)
             personal_keys = sum(1 for k in keys if k.assigned_telegram_id == int(tg_id))
             shared_keys = sum(1 for k in keys if k.assigned_telegram_id is None)
             used = int((existing or {}).get("tokens_used_day") or 0)
             limit = int((existing or {}).get("daily_tokens") or 0)
-            rk_title = RANKS_CONFIG.get(rank, RANKS_CONFIG["user"])["title"]
+            rk_title = _tg_rank_title(rank, lang)
             if limit <= 0:
-                quota_line = f"Токенов сегодня: <b>{used:,} / Безлимит ♾️</b>"
+                quota_line = f"{_tg_t(lang, 'tokens_today')}: <b>{used:,} / {_tg_t(lang, 'unlimited')}</b>"
             else:
                 pct = min(100, int((used / max(1, limit)) * 100))
                 filled = pct // 10
                 bar = "█" * filled + "░" * (10 - filled)
-                quota_line = f"Лимит сегодня: <b>{used:,} / {limit:,}</b> ({pct}%)\n<code>[{bar}]</code>"
+                quota_line = f"{_tg_t(lang, 'limit_today')}: <b>{used:,} / {limit:,}</b> ({pct}%)\n<code>[{bar}]</code>"
+            shown_models = models[:6]
             models_preview = "\n".join(
-                f"  • <b>{m['name']}</b> — <code>{m['id']}</code>" for m in models[:10]
-            ) or "  <i>Модели ещё не добавлены.</i>"
+                f"  • <b>{m['name']}</b> — <code>{m['id']}</code>" for m in shown_models
+            ) or _tg_t(lang, "no_models_yet")
+            if len(models) > len(shown_models):
+                models_preview += "\n" + _tg_t(lang, "and_more", n=len(models) - len(shown_models))
             caption = (
-                f"<b>👤 Профиль RenikAI</b>\n"
+                f"{_tg_t(lang, 'profile_hdr')}\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"• Аккаунт: <code>@{username or first_name or tg_id}</code>\n"
+                f"• {_tg_t(lang, 'account_lbl')}: <code>@{username or first_name or tg_id}</code>\n"
                 f"• Telegram ID: <code>{tg_id}</code>\n"
-                f"• Ранг: <b>{rk_title}</b>\n"
+                f"• {_tg_t(lang, 'rank_lbl')}: <b>{rk_title}</b>\n"
                 f"• {quota_line}\n"
-                f"• Ключи: <b>{personal_keys}</b> личных · <b>{shared_keys}</b> общих\n\n"
-                f"<b>🤖 Доступные модели ({len(models)}):</b>\n{models_preview}"
+                f"• {_tg_t(lang, 'keys_word')}: <b>{personal_keys}</b> {_tg_t(lang, 'personal_word')} · <b>{shared_keys}</b> {_tg_t(lang, 'shared_word')}\n\n"
+                f"<b>🤖 {_tg_t(lang, 'avail_models_hdr')} ({len(models)}):</b>\n{models_preview}"
             )
             sent_photo = await _tg_send_photo(cli, chat_id, rank, caption, reply_markup=menu)
             if not sent_photo:
                 await _tg_send(cli, chat_id, caption, reply_markup=menu)
         except Exception as exc:
-            await _tg_send(cli, chat_id, f"❌ Ошибка загрузки профиля: {exc}", reply_markup=menu)
+            await _tg_send(cli, chat_id, f"{_tg_t(lang, 'profile_err')}: {exc}", reply_markup=menu)
 
     elif action == "update":
         try:
             rel = await db.latest_release()
+            pub = _public_base_url()
             if rel:
                 await _tg_send(
                     cli,
                     chat_id,
-                    f"<b>🔄 Последнее обновление RenikAI</b>\n\n"
-                    f"Версия: <code>v{rel['version']}</code>\n"
-                    f"Файл: <code>{rel['filename']}</code>\n"
-                    f"Описание: {rel.get('notes') or 'Улучшения и исправления'}\n\n"
-                    f"Скачать: https://renikai-gateway.pages.dev",
+                    f"{_tg_t(lang, 'upd_latest_hdr')}\n\n"
+                    f"{_tg_t(lang, 'upd_ver')}: <code>v{rel['version']}</code>\n"
+                    f"{_tg_t(lang, 'upd_file')}: <code>{rel['filename']}</code>\n"
+                    f"{_tg_t(lang, 'upd_desc')}: {rel.get('notes') or _tg_t(lang, 'upd_notes_def')}\n\n"
+                    f"{_tg_t(lang, 'upd_dl')}: {pub}",
                     reply_markup=menu,
                 )
             else:
                 await _tg_send(
                     cli,
                     chat_id,
-                    "<b>🔄 Обновления RenikAI</b>\n\n"
-                    "Последний установщик и релизы:\n"
-                    "🌐 https://renikai-gateway.pages.dev",
+                    f"{_tg_t(lang, 'upd_hdr')}\n\n"
+                    f"{_tg_t(lang, 'upd_site_txt')}\n"
+                    f"🌐 {pub}",
                     reply_markup=menu,
                 )
         except Exception:
-            await _tg_send(cli, chat_id, "🌐 Сайт загрузок: https://renikai-gateway.pages.dev", reply_markup=menu)
+            await _tg_send(cli, chat_id, f"{_tg_t(lang, 'upd_site_short')} {_public_base_url()}", reply_markup=menu)
 
     elif action == "panel":
+        pub = _public_base_url()
         await _tg_send(
             cli,
             chat_id,
-            "<b>🌐 Сайт и Панель управления RenikAI</b>\n\n"
-            "• Публичный сайт: https://renikai-gateway.pages.dev\n"
-            "• Web-админка (ключи и модели): https://renikai-gateway.onrender.com/ui\n"
-            "• Статус сервера: https://renikai-gateway.onrender.com/health",
+            f"{_tg_t(lang, 'panel_hdr')}\n\n"
+            f"• {_tg_t(lang, 'panel_site')}: {pub}\n"
+            f"• {_tg_t(lang, 'panel_admin')}: {pub}/ui\n"
+            f"• API Base URL: {_public_v1_url()}\n"
+            f"• {_tg_t(lang, 'panel_health')}: {pub}/health",
             reply_markup=menu,
         )
 
@@ -436,9 +813,7 @@ async def _tg_handle_action(
         await _tg_send(
             cli,
             chat_id,
-            "<b>◇ Обращение к администратору</b>\n\n"
-            "Напишите ваше сообщение следующим текстом — оно сразу попадёт в админ-панель.\n"
-            f"Ваш Telegram ID: <code>{tg_id}</code>",
+            f"{_tg_t(lang, 'sup_hdr')}\n\n{_tg_t(lang, 'sup_body', tg_id=tg_id)}",
             reply_markup=menu,
         )
 
@@ -454,13 +829,14 @@ async def _telegram_bot_loop() -> None:
                 f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/setMyCommands",
                 json={
                     "commands": [
-                        {"command": "start", "description": "Главное меню RenikAI"},
-                        {"command": "login", "description": "Получить 6-значный код входа"},
-                        {"command": "mykey", "description": "Мои модели и API-ключи"},
-                        {"command": "status", "description": "Статус профиля и лимиты"},
-                        {"command": "update", "description": "Проверить обновления"},
-                        {"command": "panel", "description": "Сайт и веб-админка"},
-                        {"command": "support", "description": "Помощь и ваш Telegram ID"},
+                        {"command": "start", "description": "Главное меню / Головне меню RenikAI"},
+                        {"command": "login", "description": "Код входа / Код входу (ПК)"},
+                        {"command": "mykey", "description": "Модели и ключи / Моделі та ключі"},
+                        {"command": "status", "description": "Профиль и лимиты / Профіль і ліміти"},
+                        {"command": "update", "description": "Обновления / Оновлення"},
+                        {"command": "panel", "description": "Сайт и админка / Сайт і адмінка"},
+                        {"command": "lang", "description": "Язык / Мова / Language / Dil"},
+                        {"command": "support", "description": "Поддержка и ID / Підтримка"},
                     ]
                 },
             )
@@ -496,12 +872,20 @@ async def _telegram_bot_loop() -> None:
                         except Exception:
                             pass
                         if chat_id and tg_id and cb_data.startswith("setlang:"):
-                            chosen_l = cb_data.split(":", 1)[1]
-                            if chosen_l in ("ru", "uk", "en", "tr"):
-                                _TG_USER_LANG[int(tg_id)] = chosen_l
+                            chosen_l = _save_tg_lang(int(tg_id), cb_data.split(":", 1)[1])
                             rk_cb = await _get_tg_rank(int(tg_id))
-                            msg_l = "✓ Dil Türkçe olarak ayarlandı!" if chosen_l == "tr" else f"✓ Язык установлен: {chosen_l.upper()}"
-                            await _tg_send(cli, int(chat_id), msg_l, reply_markup=_tg_menu_markup(rk_cb, chosen_l))
+                            menu_cb = _tg_menu_markup(rk_cb, chosen_l)
+                            uname = str(user.get("username") or "").lstrip("@")
+                            fname = str(user.get("first_name") or "")
+                            rk_title = _tg_rank_title(rk_cb, chosen_l)
+                            caption = (
+                                f"{_tg_t(chosen_l, 'lang_done')}\n\n"
+                                f"{_tg_t(chosen_l, 'menu_title')}\n"
+                                f"{_tg_t(chosen_l, 'profile_lbl')}: <code>@{uname or fname or tg_id}</code> · {rk_title}\n"
+                                f"{_tg_t(chosen_l, 'choose_btn')}"
+                            )
+                            if not await _tg_send_photo(cli, int(chat_id), rk_cb, caption, reply_markup=menu_cb):
+                                await _tg_send(cli, int(chat_id), caption, reply_markup=menu_cb)
                             continue
                         if chat_id and tg_id and cb_data.startswith("act:"):
                             await _tg_handle_action(
@@ -511,6 +895,7 @@ async def _telegram_bot_loop() -> None:
                                 str(user.get("username") or "").lstrip("@"),
                                 str(user.get("first_name") or ""),
                                 cb_data.split(":", 1)[1],
+                                lang_hint=str(user.get("language_code") or ""),
                             )
                         continue
 
@@ -523,59 +908,71 @@ async def _telegram_bot_loop() -> None:
                         continue
                     username = str(user.get("username") or "").lstrip("@")
                     first_name = str(user.get("first_name") or "")
+                    user_lang_hint = str(user.get("language_code") or "")
+                    lang = _get_tg_lang(int(tg_id), user_lang_hint)
                     if not text.startswith("/"):
                         mapped_act = _tg_text_to_action(text)
                         if mapped_act:
-                            await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, mapped_act)
+                            await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, mapped_act, lang_hint=user_lang_hint)
                             continue
                         if int(tg_id) in _TG_SUPPORT_WAIT:
                             _TG_SUPPORT_WAIT.discard(int(tg_id))
                             _record_chat_msg(int(tg_id), username or first_name, text, direction="in")
+                            rk_sup = await _get_tg_rank(int(tg_id))
                             await _tg_send(
                                 cli,
                                 int(chat_id),
-                                "✓ Ваше сообщение отправлено администратору RenikAI. Ожидайте ответа прямо здесь.",
-                                reply_markup=_tg_menu_markup(),
+                                _tg_t(lang, "sup_sent"),
+                                reply_markup=_tg_menu_markup(rk_sup, lang),
                             )
                             continue
 
                         # Route normal text directly to AI model
                         rk = await _get_tg_rank(int(tg_id))
+                        menu_cur = _tg_menu_markup(rk, lang)
                         if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rk):
-                            await _tg_send(cli, int(chat_id), str(MAINTENANCE_STATE.get("message") or "Ведутся технические работы."))
+                            await _tg_send(cli, int(chat_id), str(MAINTENANCE_STATE.get("message") or _tg_t(lang, "maint")))
                             continue
                         default_rk = "owner" if int(tg_id) in OWNER_TELEGRAM_IDS else "user"
                         user_row = await db.ensure_tg_user_registered(int(tg_id), username, first_name, default_rank=default_rk)
                         d_lim = int(user_row.get("daily_tokens") or 0)
                         d_used = int(user_row.get("tokens_used_day") or 0)
                         if d_lim > 0 and d_used >= d_lim:
-                            await _tg_send(cli, int(chat_id), "✕ Дневной лимит токенов исчерпан.", reply_markup=_tg_menu_markup())
+                            await _tg_send(cli, int(chat_id), _tg_t(lang, "quota_out"), reply_markup=menu_cur)
                             continue
                         candidates = await _resolve_upstream_candidates(int(tg_id))
                         if not candidates:
-                            await _tg_send(cli, int(chat_id), "✕ Нет активных API-ключей. Добавьте ключ в админке /ui.", reply_markup=_tg_menu_markup())
+                            await _tg_send(cli, int(chat_id), _tg_t(lang, "no_active_keys"), reply_markup=menu_cur)
                             continue
-                        models = await db.resolve_models_for_user(int(tg_id))
+                        models = await db.resolve_models_for_user(int(tg_id), user_rank=rk)
                         model_candidates = [m["id"] for m in models] if models else []
                         for free_m in ("openrouter/free", "deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"):
                             if free_m not in model_candidates:
                                 model_candidates.append(free_m)
                         reply_text = ""
                         last_err = ""
-                        for b_url, a_key in candidates:
-                            req_headers = {
-                                "Authorization": f"Bearer {a_key}",
-                                "Content-Type": "application/json",
-                                "HTTP-Referer": "https://renikai-gateway.onrender.com",
-                                "X-Title": "RenikAI",
-                            }
-                            for chosen_model in model_candidates[:4]:
+                        for chosen_model in model_candidates[:4]:
+                            route_cands = await db.resolve_route_candidates(
+                                requested_model=chosen_model,
+                                telegram_id=int(tg_id),
+                                user_rank=rk,
+                                fallback_base=UPSTREAM_BASE,
+                                env_keys=master_pool.get_candidate_keys(),
+                                master_pool=master_pool,
+                            )
+                            for rc in route_cands:
+                                req_headers = {
+                                    "Authorization": f"Bearer {rc.api_key}",
+                                    "Content-Type": "application/json",
+                                    "HTTP-Referer": _public_base_url(),
+                                    "X-Title": "RenikAI",
+                                }
                                 try:
                                     resp = await cli.post(
-                                        f"{b_url}/chat/completions",
+                                        f"{rc.base_url}/chat/completions",
                                         headers=req_headers,
                                         json={
-                                            "model": chosen_model,
+                                            "model": rc.upstream_model,
                                             "messages": [
                                                 {"role": "system", "content": RENIK_IDENTITY_SYSTEM_PROMPT},
                                                 {"role": "user", "content": text},
@@ -597,7 +994,7 @@ async def _telegram_bot_loop() -> None:
                         if reply_text:
                             await _tg_send(cli, int(chat_id), reply_text[:4000])
                         else:
-                            await _tg_send(cli, int(chat_id), f"✕ Модель не ответила ({last_err or 'ошибка шлюза'}).", reply_markup=_tg_menu_markup(rk))
+                            await _tg_send(cli, int(chat_id), f"{_tg_t(lang, 'model_fail')} ({last_err or 'gateway'}).", reply_markup=menu_cur)
                         continue
                     parts = text.split(maxsplit=1)
                     cmd = parts[0].lower().split("@")[0].lstrip("/")
@@ -606,27 +1003,28 @@ async def _telegram_bot_loop() -> None:
                         sid = arg[len("admin_"):].strip()
                         sess = ADMIN_TG_SESSIONS.get(sid)
                         if not sess or sess.get("expires_at", 0) < time.time():
-                            await _tg_send(cli, int(chat_id), "⏱️ Ссылка для входа устарела. Нажмите «Войти через @Renikaibot» ещё раз.")
+                            await _tg_send(cli, int(chat_id), _tg_t(lang, "admin_expired"))
                             continue
                         rk = await _get_tg_rank(int(tg_id))
+                        rk_label = _tg_rank_title(rk, lang)
                         if rk not in ("owner", "admin"):
                             sess["status"] = "denied"
-                            await _tg_send(cli, int(chat_id), f"⛔ Доступ запрещён! Ваш ранг: <b>{RANKS_CONFIG.get(rk, RANKS_CONFIG['user'])['title']}</b>. Нужен ранг Владелец или Админ.")
+                            await _tg_send(cli, int(chat_id), _tg_t(lang, "admin_denied", rank=rk_label))
                             continue
                         sess["status"] = "approved"
                         sess["telegram_id"] = int(tg_id)
                         sess["username"] = username
-                        sess["rank_title"] = RANKS_CONFIG[rk]["title"]
+                        sess["rank_title"] = rk_label
                         await _tg_send(
                             cli,
                             int(chat_id),
-                            f"✅ <b>Вход в RenikAI Control Center подтверждён!</b>\nПрофиль: <code>@{username or tg_id}</code> ({RANKS_CONFIG[rk]['title']})\n\nВозвращайтесь в браузер — панель откроется автоматически.",
-                            reply_markup=_tg_menu_markup(),
+                            _tg_t(lang, "admin_ok", user=username or tg_id, rank=rk_label),
+                            reply_markup=_tg_menu_markup(rk, lang),
                         )
                         continue
                     if cmd == "start" and arg == "login":
                         cmd = "login"
-                    await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, cmd)
+                    await _tg_handle_action(cli, int(chat_id), int(tg_id), username, first_name, cmd, lang_hint=user_lang_hint)
             except asyncio.CancelledError:
                 break
             except Exception:
@@ -740,6 +1138,7 @@ async def auth_telegram_exchange(request: Request):
     models = await db.resolve_models_for_user(tg_id)
     return {
         "ok": True,
+        "provider": "RenikAI",
         "access_token": raw_token,
         "telegram_id": tg_id,
         "username": username,
@@ -747,7 +1146,51 @@ async def auth_telegram_exchange(request: Request):
         "rank": rank,
         "rank_title": RANKS_CONFIG.get(rank, RANKS_CONFIG["user"])["title"],
         "daily_tokens": rec.daily_tokens,
+        "tokens_used_day": rec.tokens_used_day,
         "rpm_limit": rec.rpm_limit,
+        "models": models,
+    }
+
+
+@app.get("/auth/status")
+async def auth_status(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
+    """Return live account limits, synced models, and safe upstream key metadata for the RenikAI provider."""
+    _check_key_maintenance(key_rec)
+    user_rank = await _key_effective_rank(key_rec)
+    rk_spec = RANKS_CONFIG.get(user_rank, RANKS_CONFIG["user"])
+    models = await db.resolve_models_for_user(key_rec.telegram_id, user_rank=user_rank) if db.configured else []
+    pkeys = await db.resolve_provider_keys_for_user(key_rec.telegram_id, user_rank=user_rank) if db.configured else []
+    safe_keys = [
+        {
+            "provider": k.provider,
+            "label": k.label or k.provider,
+            "is_active": bool(k.is_active),
+            "personal": bool(k.assigned_telegram_id == key_rec.telegram_id),
+        }
+        for k in pkeys
+    ]
+    used = int(key_rec.tokens_used_day or 0)
+    daily_lim = int(key_rec.daily_tokens or 0)
+    remaining = None if daily_lim <= 0 else max(0, daily_lim - used)
+    uname = ""
+    if key_rec.telegram_id is not None and db.configured:
+        row = await db.get_user_by_telegram_id(int(key_rec.telegram_id))
+        if row:
+            uname = str(row.get("label") or "").lstrip("@")
+    return {
+        "ok": True,
+        "provider": "RenikAI",
+        "telegram_id": key_rec.telegram_id,
+        "username": uname,
+        "rank": user_rank,
+        "rank_title": rk_spec["title"],
+        "daily_tokens": daily_lim,
+        "tokens_used_day": used,
+        "remaining": remaining,
+        "rpm_limit": int(key_rec.rpm_limit or rk_spec["rpm_limit"]),
+        "tpm_limit": int(key_rec.tpm_limit or rk_spec["tpm_limit"]),
+        "api_keys_available": len([x for x in safe_keys if x["is_active"]]),
+        "provider_keys": safe_keys,
         "models": models,
     }
 
@@ -765,11 +1208,23 @@ def _check_key_maintenance(key_rec: VirtualKeyRecord) -> None:
         raise HTTPException(status_code=503, detail=str(MAINTENANCE_STATE.get("message") or "Технические работы"))
 
 
+async def _key_effective_rank(key_rec: VirtualKeyRecord) -> str:
+    if key_rec.telegram_id is not None:
+        return await _get_tg_rank(int(key_rec.telegram_id))
+    return infer_rank_from_limits(
+        key_rec.daily_tokens,
+        key_rec.rpm_limit,
+        telegram_id=key_rec.telegram_id,
+        owner_ids=OWNER_TELEGRAM_IDS,
+    )
+
+
 @app.get("/v1/models")
 async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
     _check_key_maintenance(key_rec)
+    user_rank = await _key_effective_rank(key_rec)
     if db.configured:
-        custom_models = await db.resolve_models_for_user(key_rec.telegram_id)
+        custom_models = await db.resolve_models_for_user(key_rec.telegram_id, user_rank=user_rank)
         if custom_models:
             return {
                 "object": "list",
@@ -779,12 +1234,13 @@ async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
                         "name": m["name"],
                         "provider": m["provider"],
                         "personal": m["personal"],
+                        "rank": m.get("rank", ""),
                         "object": "model",
                     }
                     for m in custom_models
                 ],
             }
-    candidates = await _resolve_upstream_candidates(key_rec.telegram_id)
+    candidates = await _resolve_upstream_candidates(key_rec.telegram_id, user_rank=user_rank)
     if not candidates:
         raise HTTPException(status_code=503, detail="No upstream provider API keys configured")
     base_url, active_key = candidates[0]
@@ -799,9 +1255,7 @@ async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
 @app.post("/v1/chat/completions")
 async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
     _check_key_maintenance(key_rec)
-    candidates = await _resolve_upstream_candidates(key_rec.telegram_id)
-    if not candidates:
-        raise HTTPException(status_code=503, detail="Нет активных API-ключей. Добавьте ключ в админке /ui")
+    user_rank = await _key_effective_rank(key_rec)
     body: Dict[str, Any] = await request.json()
     msgs_in = list(body.get("messages") or [])
     if not msgs_in or str(msgs_in[0].get("role") or "").lower() != "system":
@@ -809,6 +1263,22 @@ async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(requi
     else:
         body["messages"][0]["content"] = RENIK_IDENTITY_SYSTEM_PROMPT + "\n\n" + str(body["messages"][0].get("content") or "")
     model = str(body.get("model") or "gemini-2.5-flash")
+    if db.configured:
+        route_candidates = await db.resolve_route_candidates(
+            requested_model=model,
+            telegram_id=key_rec.telegram_id,
+            user_rank=user_rank,
+            fallback_base=UPSTREAM_BASE,
+            env_keys=master_pool.get_candidate_keys(),
+            master_pool=master_pool,
+        )
+    else:
+        route_candidates = [
+            RouteCandidate(base_url=UPSTREAM_BASE, api_key=k, upstream_model=model, provider="env")
+            for k in master_pool.get_candidate_keys()
+        ]
+    if not route_candidates:
+        raise HTTPException(status_code=503, detail="Нет активных API-ключей. Добавьте ключ в админке /ui")
     est_tokens = max(64, len(str(body.get("messages") or "")) // 4)
     allowed, reason = limiter.check_and_consume(key_rec.key_hash, key_rec.rpm_limit, key_rec.tpm_limit, est_tokens)
     if not allowed:
@@ -819,17 +1289,19 @@ async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(requi
             completion_chars = 0
             success = False
             async with httpx.AsyncClient(timeout=None, trust_env=False) as cli:
-                for base_url, active_key in candidates:
-                    target_url = f"{base_url}/chat/completions"
+                for cand in route_candidates:
+                    target_url = f"{cand.base_url}/chat/completions"
+                    req_body = dict(body)
+                    req_body["model"] = cand.upstream_model
                     headers = {
-                        "Authorization": f"Bearer {active_key}",
+                        "Authorization": f"Bearer {cand.api_key}",
                         "Content-Type": "application/json",
                     }
-                    async with cli.stream("POST", target_url, headers=headers, json=body) as resp:
-                        if resp.status_code in (429, 401, 403, 503) and len(candidates) > 1:
-                            master_pool.report_status(active_key, resp.status_code)
+                    async with cli.stream("POST", target_url, headers=headers, json=req_body) as resp:
+                        if resp.status_code in (429, 401, 403, 503) and len(route_candidates) > 1:
+                            master_pool.report_status(cand.api_key, resp.status_code)
                             continue
-                        master_pool.report_status(active_key, resp.status_code)
+                        master_pool.report_status(cand.api_key, resp.status_code)
                         if resp.status_code >= 400:
                             err = await resp.aread()
                             yield err
@@ -849,15 +1321,17 @@ async def proxy_chat(request: Request, key_rec: VirtualKeyRecord = Depends(requi
 
     last_resp: Optional[Response] = None
     async with httpx.AsyncClient(timeout=90.0, trust_env=False) as cli:
-        for base_url, active_key in candidates:
-            target_url = f"{base_url}/chat/completions"
+        for cand in route_candidates:
+            target_url = f"{cand.base_url}/chat/completions"
+            req_body = dict(body)
+            req_body["model"] = cand.upstream_model
             headers = {
-                "Authorization": f"Bearer {active_key}",
+                "Authorization": f"Bearer {cand.api_key}",
                 "Content-Type": "application/json",
             }
-            resp = await cli.post(target_url, headers=headers, json=body)
-            master_pool.report_status(active_key, resp.status_code)
-            if resp.status_code in (429, 401, 403, 503) and len(candidates) > 1:
+            resp = await cli.post(target_url, headers=headers, json=req_body)
+            master_pool.report_status(cand.api_key, resp.status_code)
+            if resp.status_code in (429, 401, 403, 503) and len(route_candidates) > 1:
                 last_resp = Response(content=resp.content, status_code=resp.status_code, media_type="application/json")
                 continue
             if resp.status_code < 400:
@@ -1044,7 +1518,7 @@ async def admin_set_maintenance(request: Request, _admin: None = Depends(require
 
 @app.get("/admin/chat")
 async def admin_get_chat(_admin: None = Depends(require_admin)):
-    return {"messages": list(reversed(CHAT_MESSAGES[-100:]))}
+    return {"messages": list(CHAT_MESSAGES[-100:])}
 
 
 @app.post("/admin/chat/send")
@@ -1074,6 +1548,31 @@ async def admin_send_chat(request: Request, _admin: None = Depends(require_admin
     return {"ok": True}
 
 
+@app.get("/admin/config")
+async def admin_get_config(request: Request, _admin: None = Depends(require_admin)):
+    return {
+        "public_base_url": _public_base_url(request),
+        "v1_url": _public_v1_url(request),
+        "default_clean_url": DEFAULT_CLEAN_BASE_URL,
+        "providers": PROVIDER_BASE_URLS,
+    }
+
+
+@app.post("/admin/config/base-url")
+async def admin_set_base_url(request: Request, _admin: None = Depends(require_admin)):
+    global _CUSTOM_PUBLIC_BASE_URL
+    data = await request.json()
+    raw = str(data.get("base_url") or "").strip().rstrip("/")
+    if raw.endswith("/v1"):
+        raw = raw[:-3].rstrip("/")
+    _CUSTOM_PUBLIC_BASE_URL = raw
+    return {
+        "ok": True,
+        "public_base_url": _public_base_url(request),
+        "v1_url": _public_v1_url(request),
+    }
+
+
 @app.post("/admin/keys")
 async def admin_create_key(request: Request, _admin: None = Depends(require_admin)):
     data = await request.json()
@@ -1089,7 +1588,7 @@ async def admin_create_key(request: Request, _admin: None = Depends(require_admi
         daily_tokens=daily,
         telegram_id=data.get("telegram_id"),
     )
-    return {"virtual_key": raw, "prefix": rec.key_prefix, "daily_tokens": rec.daily_tokens, "base_url": "https://renikai-gateway.onrender.com/v1"}
+    return {"virtual_key": raw, "prefix": rec.key_prefix, "daily_tokens": rec.daily_tokens, "base_url": _public_v1_url(request)}
 
 
 @app.post("/admin/keys/{prefix}/toggle")
@@ -1107,7 +1606,11 @@ async def admin_delete_key(prefix: str, _admin: None = Depends(require_admin)):
 
 @app.get("/admin/provider-keys")
 async def admin_list_provider_keys(_admin: None = Depends(require_admin)):
-    return {"provider_keys": await db.list_provider_keys(), "providers": PROVIDER_BASE_URLS}
+    return {
+        "provider_keys": await db.list_provider_keys(),
+        "multikeys": await db.list_multikey_pools(),
+        "providers": PROVIDER_BASE_URLS,
+    }
 
 
 @app.post("/admin/provider-keys")
@@ -1123,6 +1626,7 @@ async def admin_add_provider_key(request: Request, _admin: None = Depends(requir
         assigned_telegram_id=tg_id,
         assigned_username=str(data.get("assigned_username") or ""),
         assigned_rank=str(data.get("assigned_rank") or ""),
+        pool_name=str(data.get("pool_name") or ""),
     )
     return {"ok": True, "provider_key": row}
 
@@ -1140,9 +1644,54 @@ async def admin_delete_provider_key(key_id: str, _admin: None = Depends(require_
     return {"ok": True}
 
 
+@app.get("/admin/multikeys")
+async def admin_list_multikeys(_admin: None = Depends(require_admin)):
+    return {"multikeys": await db.list_multikey_pools(), "providers": PROVIDER_BASE_URLS}
+
+
+@app.post("/admin/multikeys")
+async def admin_add_multikey(request: Request, _admin: None = Depends(require_admin)):
+    data = await request.json()
+    tg_raw = str(data.get("assigned_telegram_id") or "").strip()
+    tg_id = int(tg_raw) if tg_raw.isdigit() else None
+    raw_keys = data.get("api_keys")
+    if isinstance(raw_keys, list):
+        keys_list = [str(x) for x in raw_keys]
+    else:
+        keys_list = [str(raw_keys or data.get("api_key") or "")]
+    added = await db.add_multikey_pool(
+        pool_name=str(data.get("pool_name") or ""),
+        api_keys=keys_list,
+        provider=str(data.get("provider") or "openrouter"),
+        base_url=str(data.get("base_url") or ""),
+        assigned_rank=str(data.get("assigned_rank") or ""),
+        assigned_telegram_id=tg_id,
+    )
+    return {"ok": True, "added": added}
+
+
+@app.post("/admin/multikeys/{pool_name}/toggle")
+async def admin_toggle_multikey(pool_name: str, request: Request, _admin: None = Depends(require_admin)):
+    data = await request.json()
+    updated = await db.toggle_multikey_pool(pool_name, bool(data.get("is_active", True)))
+    return {"updated": updated}
+
+
+@app.delete("/admin/multikeys/{pool_name}")
+async def admin_delete_multikey(pool_name: str, _admin: None = Depends(require_admin)):
+    deleted = await db.delete_multikey_pool(pool_name)
+    return {"ok": True, "deleted": deleted}
+
+
 @app.get("/admin/models")
 async def admin_list_models(_admin: None = Depends(require_admin)):
-    return {"models": await db.list_models(), "presets": MODEL_PRESETS}
+    return {
+        "models": await db.list_models(),
+        "presets": MODEL_PRESETS,
+        "multikeys": await db.list_multikey_pools(),
+        "provider_keys": await db.list_provider_keys(),
+        "providers": PROVIDER_BASE_URLS,
+    }
 
 
 @app.post("/admin/models")
@@ -1155,8 +1704,22 @@ async def admin_add_model(request: Request, _admin: None = Depends(require_admin
         model_id=str(data.get("model_id") or ""),
         provider=str(data.get("provider") or "openrouter"),
         assigned_telegram_id=tg_id,
+        upstream_model=str(data.get("upstream_model") or ""),
+        assigned_rank=str(data.get("assigned_rank") or ""),
+        multikey_pool=str(data.get("multikey_pool") or ""),
+        key_id=str(data.get("key_id") or ""),
+        inline_api_key=str(data.get("inline_api_key") or ""),
+        base_url=str(data.get("base_url") or ""),
     )
     return {"ok": True, "model": row}
+
+
+@app.post("/admin/models/batch")
+async def admin_add_models_batch(request: Request, _admin: None = Depends(require_admin)):
+    data = await request.json()
+    rows = data.get("cells") or data.get("models") or []
+    saved = await db.add_models_batch(list(rows))
+    return {"ok": True, "added": len(saved), "models": saved}
 
 
 @app.post("/admin/models/preset")
@@ -1164,7 +1727,12 @@ async def admin_apply_preset(request: Request, _admin: None = Depends(require_ad
     data = await request.json()
     tg_raw = str(data.get("assigned_telegram_id") or "").strip()
     tg_id = int(tg_raw) if tg_raw.isdigit() else None
-    count = await db.apply_model_preset(str(data.get("preset") or ""), assigned_telegram_id=tg_id)
+    count = await db.apply_model_preset(
+        str(data.get("preset") or ""),
+        assigned_telegram_id=tg_id,
+        assigned_rank=str(data.get("assigned_rank") or ""),
+        multikey_pool=str(data.get("multikey_pool") or ""),
+    )
     return {"ok": True, "added": count}
 
 
@@ -1181,6 +1749,12 @@ async def admin_update_model(model_uuid: str, request: Request, _admin: None = D
         provider=data.get("provider"),
         assigned_telegram_id=tg_id,
         clear_assigned=clear_tg,
+        upstream_model=data.get("upstream_model"),
+        assigned_rank=data.get("assigned_rank"),
+        multikey_pool=data.get("multikey_pool"),
+        key_id=data.get("key_id"),
+        inline_api_key=data.get("inline_api_key"),
+        base_url=data.get("base_url"),
     )
     return {"ok": True, "model": row}
 
@@ -1260,5 +1834,14 @@ async def admin_publish_release(request: Request, _admin: None = Depends(require
 
 @app.get("/ui", response_class=HTMLResponse)
 async def admin_ui():
-    from pathlib import Path
-    return HTMLResponse(Path(__file__).with_name("admin_ui.html").read_text(encoding="utf-8"))
+    return HTMLResponse(Path(__file__).resolve().with_name("admin_ui.html").read_text(encoding="utf-8"))
+
+
+@app.get("/ui/logo.png")
+@app.get("/assets/logo.png")
+@app.get("/favicon.ico")
+async def gateway_brand_logo():
+    logo_path = Path(__file__).resolve().with_name("assets") / "logo.png"
+    if not logo_path.is_file():
+        raise HTTPException(status_code=404, detail="Logo not found")
+    return FileResponse(logo_path, media_type="image/png")

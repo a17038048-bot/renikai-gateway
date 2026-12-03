@@ -130,6 +130,17 @@ PROVIDER_BASE_URLS: Dict[str, str] = {
 }
 
 MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
+    "renik_aliases": {
+        "title": "RenikAI Модели (Свои ID -> Провайдеры)",
+        "provider": "openrouter",
+        "models": [
+            {"display_name": "Renik Auto", "model_id": "renik/auto", "provider": "openrouter", "upstream_model": "openrouter/free"},
+            {"display_name": "Renik Coder Pro", "model_id": "renik/coder-pro", "provider": "openrouter", "upstream_model": "qwen/qwen-2.5-coder-32b-instruct:free"},
+            {"display_name": "Renik Think R1", "model_id": "renik/think-r1", "provider": "openrouter", "upstream_model": "deepseek/deepseek-r1:free"},
+            {"display_name": "Renik NVIDIA 70B", "model_id": "renik/nvidia-70b", "provider": "nvidia", "upstream_model": "meta/llama-3.3-70b-instruct"},
+            {"display_name": "Renik Gemini Flash", "model_id": "renik/gemini-flash", "provider": "gemini", "upstream_model": "gemini-2.5-flash"},
+        ],
+    },
     "openrouter_free": {
         "title": "OpenRouter Free (Топ бесплатных)",
         "provider": "openrouter",
@@ -220,6 +231,101 @@ class ProviderKeyRecord:
     assigned_username: str = ""
     assigned_rank: str = ""
     is_active: bool = True
+    pool_name: str = ""
+
+
+@dataclass
+class RouteCandidate:
+    base_url: str
+    api_key: str
+    upstream_model: str
+    provider: str = ""
+    source: str = ""
+
+
+_ROUTE_SEP = " ::rr::"
+
+
+def _encode_key_assignment(rank: str = "", username: str = "", pool_name: str = "") -> str:
+    rk = str(rank or "").strip().lower()
+    un = str(username or "").strip().lstrip("@")
+    pl = str(pool_name or "").strip().replace("|", "-")
+    parts: List[str] = []
+    if pl:
+        parts.append(f"pool:{pl}")
+    if rk:
+        parts.append(f"rank:{rk}")
+    elif un and pl:
+        parts.append(f"user:{un}")
+    if parts:
+        return "|".join(parts)
+    return un
+
+
+def _decode_key_assignment(raw_username: Any, assigned_telegram_id: Any) -> Tuple[str, str, str]:
+    """Return `(pool_name, assigned_rank, clean_username)`."""
+    au = str(raw_username or "").strip()
+    if "|" in au or au.startswith(("pool:", "rank:", "user:")):
+        pool, rk, un = "", "", ""
+        for token in au.split("|"):
+            if token.startswith("pool:"):
+                pool = token[5:].strip()
+            elif token.startswith("rank:") and assigned_telegram_id is None:
+                rk = token[5:].strip().lower()
+            elif token.startswith("user:"):
+                un = token[5:].strip()
+        return pool, rk, un
+    return "", "", au
+
+
+def _pack_model_display(
+    display_name: str,
+    upstream_model: str = "",
+    assigned_rank: str = "",
+    multikey_pool: str = "",
+    key_id: str = "",
+    base_url: str = "",
+) -> str:
+    clean_name = str(display_name or "").split(_ROUTE_SEP, 1)[0].strip()[:80]
+    meta: Dict[str, str] = {}
+    if str(upstream_model or "").strip():
+        meta["u"] = str(upstream_model).strip()
+    if str(assigned_rank or "").strip():
+        meta["rk"] = str(assigned_rank).strip().lower()
+    if str(multikey_pool or "").strip():
+        meta["mk"] = str(multikey_pool).strip()
+    if str(key_id or "").strip():
+        meta["pk"] = str(key_id).strip()
+    if str(base_url or "").strip():
+        meta["bu"] = str(base_url).strip().rstrip("/")
+    if not meta:
+        return clean_name
+    return f"{clean_name}{_ROUTE_SEP}{json.dumps(meta, ensure_ascii=False, separators=(',', ':'))}"
+
+
+def _unpack_model_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(row or {})
+    raw_disp = str(out.get("display_name") or "")
+    meta: Dict[str, Any] = {}
+    if _ROUTE_SEP in raw_disp:
+        base_disp, raw_meta = raw_disp.split(_ROUTE_SEP, 1)
+        out["display_name"] = base_disp.strip() or str(out.get("model_id") or "")
+        try:
+            meta = json.loads(raw_meta)
+            if not isinstance(meta, dict):
+                meta = {}
+        except Exception:
+            meta = {}
+    raw_prov = str(out.get("provider") or "openrouter").strip().lower()
+    clean_prov = raw_prov.split("#", 1)[0]
+    out["provider_slot"] = raw_prov
+    out["provider"] = clean_prov
+    out["upstream_model"] = str(meta.get("u") or out.get("upstream_model") or "").strip()
+    out["assigned_rank"] = str(meta.get("rk") or out.get("assigned_rank") or "").strip().lower()
+    out["multikey_pool"] = str(meta.get("mk") or out.get("multikey_pool") or "").strip()
+    out["key_id"] = str(meta.get("pk") or out.get("key_id") or "").strip()
+    out["base_url"] = str(meta.get("bu") or out.get("base_url") or PROVIDER_BASE_URLS.get(clean_prov) or "").strip().rstrip("/")
+    return out
 
 
 @dataclass
@@ -446,7 +552,7 @@ class SupabaseRestClient:
             r.raise_for_status()
             return list(r.json() or [])
 
-    # ── Provider API Keys (Master/Personal Keys managed in Web Admin) ──
+    # ── Provider API Keys & Multi-Key Pools (managed via Web Admin) ──
     async def list_provider_keys(self) -> List[Dict[str, Any]]:
         url = f"{self.base_url}/rest/v1/provider_keys?select=id,label,provider,base_url,api_key,assigned_telegram_id,assigned_username,is_active,requests_count,last_error,created_at&order=created_at.desc"
         async with self._client() as cli:
@@ -455,17 +561,46 @@ class SupabaseRestClient:
                 return []
             r.raise_for_status()
             rows = list(r.json() or [])
-        for row in rows:
+        out_rows: List[Dict[str, Any]] = []
+        for raw_row in rows:
+            row = dict(raw_row or {})
             raw_k = str(row.get("api_key") or "")
             row["api_key_masked"] = (raw_k[:10] + "..." + raw_k[-4:]) if len(raw_k) > 16 else "***"
             row.pop("api_key", None)
-            au = str(row.get("assigned_username") or "")
-            if au.startswith("rank:") and not row.get("assigned_telegram_id"):
-                row["assigned_rank"] = au[5:]
-                row["assigned_username"] = ""
-            else:
-                row["assigned_rank"] = ""
-        return rows
+            pool, rk, un = _decode_key_assignment(row.get("assigned_username"), row.get("assigned_telegram_id"))
+            row["pool_name"] = pool
+            row["assigned_rank"] = rk
+            row["assigned_username"] = un
+            out_rows.append(row)
+        return out_rows
+
+    async def list_multikey_pools(self) -> List[Dict[str, Any]]:
+        keys = await self.list_provider_keys()
+        pools: Dict[str, Dict[str, Any]] = {}
+        for k in keys:
+            pname = str(k.get("pool_name") or "").strip()
+            if not pname:
+                continue
+            entry = pools.get(pname)
+            if entry is None:
+                entry = {
+                    "pool_name": pname,
+                    "provider": k.get("provider") or "openrouter",
+                    "base_url": k.get("base_url") or PROVIDER_BASE_URLS.get(str(k.get("provider") or "openrouter"), ""),
+                    "assigned_rank": k.get("assigned_rank") or "",
+                    "assigned_telegram_id": k.get("assigned_telegram_id"),
+                    "total_keys": 0,
+                    "active_keys": 0,
+                    "is_active": False,
+                    "keys": [],
+                }
+                pools[pname] = entry
+            entry["total_keys"] += 1
+            if k.get("is_active", True):
+                entry["active_keys"] += 1
+                entry["is_active"] = True
+            entry["keys"].append(k)
+        return sorted(pools.values(), key=lambda x: x["pool_name"].lower())
 
     async def add_provider_key(
         self,
@@ -476,13 +611,17 @@ class SupabaseRestClient:
         assigned_telegram_id: Optional[int] = None,
         assigned_username: str = "",
         assigned_rank: str = "",
+        pool_name: str = "",
     ) -> Dict[str, Any]:
         prov = str(provider or "openrouter").strip().lower()
         resolved_base = str(base_url or PROVIDER_BASE_URLS.get(prov) or PROVIDER_BASE_URLS["openrouter"]).strip().rstrip("/")
-        rk = str(assigned_rank or "").strip().lower()
-        stored_user = f"rank:{rk}" if (rk and assigned_telegram_id is None) else str(assigned_username or "").strip().lstrip("@")
+        stored_user = _encode_key_assignment(
+            rank=assigned_rank if assigned_telegram_id is None else "",
+            username=assigned_username,
+            pool_name=pool_name,
+        )
         payload = {
-            "label": str(label or prov)[:80],
+            "label": str(label or pool_name or prov)[:80],
             "provider": prov,
             "base_url": resolved_base,
             "api_key": str(api_key).strip(),
@@ -499,6 +638,55 @@ class SupabaseRestClient:
             r.raise_for_status()
             rows = r.json() or []
         return rows[0] if rows else {}
+
+    async def add_multikey_pool(
+        self,
+        pool_name: str,
+        api_keys: List[str],
+        provider: str = "openrouter",
+        base_url: str = "",
+        assigned_rank: str = "",
+        assigned_telegram_id: Optional[int] = None,
+    ) -> int:
+        clean_pool = str(pool_name or "").strip().replace("|", "-")
+        if not clean_pool:
+            clean_pool = f"{provider}-pool"
+        cleaned_keys: List[str] = []
+        for raw in api_keys:
+            for part in str(raw or "").replace(";", "\n").replace(",", "\n").splitlines():
+                k = part.strip()
+                if k and k not in cleaned_keys:
+                    cleaned_keys.append(k)
+        added = 0
+        for idx, k in enumerate(cleaned_keys, 1):
+            await self.add_provider_key(
+                api_key=k,
+                label=f"{clean_pool} #{idx}",
+                provider=provider,
+                base_url=base_url,
+                assigned_telegram_id=assigned_telegram_id,
+                assigned_rank=assigned_rank,
+                pool_name=clean_pool,
+            )
+            added += 1
+        return added
+
+    async def toggle_multikey_pool(self, pool_name: str, is_active: bool) -> int:
+        keys = await self.list_provider_keys()
+        count = 0
+        for k in keys:
+            if k.get("pool_name") == pool_name:
+                count += await self.toggle_provider_key(str(k["id"]), is_active)
+        return count
+
+    async def delete_multikey_pool(self, pool_name: str) -> int:
+        keys = await self.list_provider_keys()
+        count = 0
+        for k in keys:
+            if k.get("pool_name") == pool_name:
+                await self.delete_provider_key(str(k["id"]))
+                count += 1
+        return count
 
     async def toggle_provider_key(self, key_id: str, is_active: bool) -> int:
         async with self._client() as cli:
@@ -518,12 +706,7 @@ class SupabaseRestClient:
             )
             r.raise_for_status()
 
-    async def resolve_provider_keys_for_user(
-        self,
-        telegram_id: Optional[int] = None,
-        user_rank: str = "user",
-    ) -> List[ProviderKeyRecord]:
-        """Return active provider keys: personal -> rank-specific -> shared pool."""
+    async def _fetch_active_provider_records(self) -> List[ProviderKeyRecord]:
         url = f"{self.base_url}/rest/v1/provider_keys?is_active=eq.true&select=*&order=created_at.asc"
         try:
             async with self._client() as cli:
@@ -533,14 +716,9 @@ class SupabaseRestClient:
                 rows = list(r.json() or [])
         except Exception:
             return []
-
-        personal: List[ProviderKeyRecord] = []
-        by_rank: List[ProviderKeyRecord] = []
-        shared: List[ProviderKeyRecord] = []
-        rk_target = str(user_rank or "user").strip().lower()
+        out: List[ProviderKeyRecord] = []
         for row in rows:
-            au = str(row.get("assigned_username") or "")
-            rk = au[5:].lower() if (au.startswith("rank:") and not row.get("assigned_telegram_id")) else ""
+            pool, rk, un = _decode_key_assignment(row.get("assigned_username"), row.get("assigned_telegram_id"))
             rec = ProviderKeyRecord(
                 id=str(row["id"]),
                 label=str(row.get("label") or ""),
@@ -548,21 +726,36 @@ class SupabaseRestClient:
                 base_url=str(row.get("base_url") or PROVIDER_BASE_URLS["openrouter"]).rstrip("/"),
                 api_key=str(row.get("api_key") or "").strip(),
                 assigned_telegram_id=row.get("assigned_telegram_id"),
-                assigned_username="" if rk else au,
+                assigned_username=un,
                 assigned_rank=rk,
                 is_active=bool(row.get("is_active", True)),
+                pool_name=pool,
             )
-            if not rec.api_key:
-                continue
+            if rec.api_key:
+                out.append(rec)
+        return out
+
+    async def resolve_provider_keys_for_user(
+        self,
+        telegram_id: Optional[int] = None,
+        user_rank: str = "user",
+    ) -> List[ProviderKeyRecord]:
+        """Return active provider keys: personal -> rank-specific -> shared pool."""
+        rows = await self._fetch_active_provider_records()
+        personal: List[ProviderKeyRecord] = []
+        by_rank: List[ProviderKeyRecord] = []
+        shared: List[ProviderKeyRecord] = []
+        rk_target = str(user_rank or "user").strip().lower()
+        for rec in rows:
             if telegram_id is not None and rec.assigned_telegram_id == telegram_id:
                 personal.append(rec)
-            elif rk and rk == rk_target:
+            elif rec.assigned_rank and rec.assigned_rank == rk_target:
                 by_rank.append(rec)
-            elif rec.assigned_telegram_id is None and not rk:
+            elif rec.assigned_telegram_id is None and not rec.assigned_rank:
                 shared.append(rec)
         return personal + by_rank + shared
 
-    # ── Gateway Models & Presets ──
+    # ── Gateway Models, Custom Aliases & Presets ──
     async def list_models(self) -> List[Dict[str, Any]]:
         url = f"{self.base_url}/rest/v1/gateway_models?select=*&order=created_at.desc"
         try:
@@ -571,7 +764,8 @@ class SupabaseRestClient:
                 if r.status_code == 404:
                     return []
                 r.raise_for_status()
-                return list(r.json() or [])
+                raw_rows = list(r.json() or [])
+                return [_unpack_model_row(row) for row in raw_rows]
         except Exception:
             return []
 
@@ -581,11 +775,47 @@ class SupabaseRestClient:
         model_id: str,
         provider: str = "openrouter",
         assigned_telegram_id: Optional[int] = None,
+        upstream_model: str = "",
+        assigned_rank: str = "",
+        multikey_pool: str = "",
+        key_id: str = "",
+        inline_api_key: str = "",
+        base_url: str = "",
+        route_slot: str = "",
     ) -> Dict[str, Any]:
+        prov_clean = str(provider or "openrouter").strip().lower().split("#", 1)[0]
+        resolved_key_id = str(key_id or "").strip()
+        if str(inline_api_key or "").strip():
+            added_pk = await self.add_provider_key(
+                api_key=str(inline_api_key).strip(),
+                label=f"route:{str(model_id).strip()[:32]}",
+                provider=prov_clean,
+                base_url=base_url,
+                assigned_telegram_id=assigned_telegram_id,
+                assigned_rank=assigned_rank,
+            )
+            if added_pk and added_pk.get("id"):
+                resolved_key_id = str(added_pk["id"])
+
+        slot_tag = str(route_slot or "").strip()
+        if not slot_tag and (assigned_rank or multikey_pool or upstream_model):
+            # Preserve Supabase unique(model_id, provider, assigned_telegram_id) per route variant
+            raw_sig = f"{upstream_model}|{assigned_rank}|{multikey_pool}|{resolved_key_id}"
+            slot_tag = hashlib.sha1(raw_sig.encode("utf-8")).hexdigest()[:6]
+        prov_stored = f"{prov_clean}#{slot_tag}" if slot_tag else prov_clean
+
+        packed_disp = _pack_model_display(
+            display_name=str(display_name or model_id).strip(),
+            upstream_model=upstream_model,
+            assigned_rank=assigned_rank,
+            multikey_pool=multikey_pool,
+            key_id=resolved_key_id,
+            base_url=base_url,
+        )
         payload = {
-            "display_name": str(display_name or model_id).strip()[:80],
+            "display_name": packed_disp,
             "model_id": str(model_id).strip(),
-            "provider": str(provider or "openrouter").strip().lower(),
+            "provider": prov_stored,
             "assigned_telegram_id": assigned_telegram_id,
             "is_active": True,
         }
@@ -597,20 +827,54 @@ class SupabaseRestClient:
             )
             r.raise_for_status()
             rows = r.json() or []
-        return rows[0] if rows else {}
+        return _unpack_model_row(rows[0]) if rows else {}
 
-    async def apply_model_preset(self, preset_key: str, assigned_telegram_id: Optional[int] = None) -> int:
+    async def add_models_batch(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        saved: List[Dict[str, Any]] = []
+        for idx, item in enumerate(items or []):
+            mid = str(item.get("model_id") or "").strip()
+            if not mid:
+                continue
+            tg_raw = str(item.get("assigned_telegram_id") or "").strip()
+            tg_id = int(tg_raw) if tg_raw.isdigit() else None
+            row = await self.add_model(
+                display_name=str(item.get("display_name") or mid),
+                model_id=mid,
+                provider=str(item.get("provider") or "openrouter"),
+                assigned_telegram_id=tg_id,
+                upstream_model=str(item.get("upstream_model") or ""),
+                assigned_rank=str(item.get("assigned_rank") or ""),
+                multikey_pool=str(item.get("multikey_pool") or ""),
+                key_id=str(item.get("key_id") or ""),
+                inline_api_key=str(item.get("inline_api_key") or ""),
+                base_url=str(item.get("base_url") or ""),
+                route_slot=str(item.get("route_slot") or f"c{idx}_{secrets.token_hex(2)}"),
+            )
+            if row:
+                saved.append(row)
+        return saved
+
+    async def apply_model_preset(
+        self,
+        preset_key: str,
+        assigned_telegram_id: Optional[int] = None,
+        assigned_rank: str = "",
+        multikey_pool: str = "",
+    ) -> int:
         preset = MODEL_PRESETS.get(preset_key)
         if not preset:
             raise ValueError(f"Unknown preset: {preset_key}")
         count = 0
-        prov = preset["provider"]
+        default_prov = preset["provider"]
         for m in preset["models"]:
             await self.add_model(
                 display_name=m["display_name"],
                 model_id=m["model_id"],
-                provider=prov,
+                provider=str(m.get("provider") or default_prov),
                 assigned_telegram_id=assigned_telegram_id,
+                upstream_model=str(m.get("upstream_model") or ""),
+                assigned_rank=assigned_rank,
+                multikey_pool=multikey_pool,
             )
             count += 1
         return count
@@ -633,20 +897,55 @@ class SupabaseRestClient:
         provider: Optional[str] = None,
         assigned_telegram_id: Optional[int] = None,
         clear_assigned: bool = False,
+        upstream_model: Optional[str] = None,
+        assigned_rank: Optional[str] = None,
+        multikey_pool: Optional[str] = None,
+        key_id: Optional[str] = None,
+        inline_api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
     ) -> Dict[str, Any]:
+        existing = next((m for m in await self.list_models() if str(m.get("id")) == str(model_uuid)), {})
         payload: Dict[str, Any] = {}
-        if display_name is not None and display_name.strip():
-            payload["display_name"] = display_name.strip()[:80]
+        new_disp = display_name.strip() if display_name is not None and display_name.strip() else str(existing.get("display_name") or model_id or "")
+        new_prov = str(provider if provider is not None and provider.strip() else existing.get("provider") or "openrouter").strip().lower().split("#", 1)[0]
+        new_up = upstream_model if upstream_model is not None else str(existing.get("upstream_model") or "")
+        new_rk = assigned_rank if assigned_rank is not None else str(existing.get("assigned_rank") or "")
+        new_mk = multikey_pool if multikey_pool is not None else str(existing.get("multikey_pool") or "")
+        new_pk = key_id if key_id is not None else str(existing.get("key_id") or "")
+        new_bu = base_url if base_url is not None else str(existing.get("base_url") or "")
+
+        if inline_api_key is not None and inline_api_key.strip():
+            added_pk = await self.add_provider_key(
+                api_key=inline_api_key.strip(),
+                label=f"route:{str(model_id or existing.get('model_id') or 'model')[:32]}",
+                provider=new_prov,
+                base_url=new_bu,
+                assigned_telegram_id=assigned_telegram_id,
+                assigned_rank=new_rk,
+            )
+            if added_pk and added_pk.get("id"):
+                new_pk = str(added_pk["id"])
+
+        payload["display_name"] = _pack_model_display(
+            new_disp,
+            upstream_model=new_up,
+            assigned_rank=new_rk,
+            multikey_pool=new_mk,
+            key_id=new_pk,
+            base_url=new_bu,
+        )
         if model_id is not None and model_id.strip():
             payload["model_id"] = model_id.strip()
         if provider is not None and provider.strip():
-            payload["provider"] = provider.strip().lower()
+            slot = existing.get("provider_slot", new_prov)
+            if "#" in str(slot):
+                payload["provider"] = f"{new_prov}#{str(slot).split('#', 1)[1]}"
+            else:
+                payload["provider"] = new_prov
         if clear_assigned:
             payload["assigned_telegram_id"] = None
         elif assigned_telegram_id is not None:
             payload["assigned_telegram_id"] = int(assigned_telegram_id)
-        if not payload:
-            return {}
         async with self._client() as cli:
             r = await cli.patch(
                 f"{self.base_url}/rest/v1/gateway_models?id=eq.{model_uuid}",
@@ -655,7 +954,7 @@ class SupabaseRestClient:
             )
             r.raise_for_status()
             rows = r.json() or []
-        return rows[0] if rows else {}
+        return _unpack_model_row(rows[0]) if rows else {}
 
     async def delete_model(self, model_uuid: str) -> None:
         async with self._client() as cli:
@@ -665,21 +964,137 @@ class SupabaseRestClient:
             )
             r.raise_for_status()
 
-    async def resolve_models_for_user(self, telegram_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _model_accessible(row: Dict[str, Any], telegram_id: Optional[int], user_rank: str) -> bool:
+        target_tg = row.get("assigned_telegram_id")
+        target_rk = str(row.get("assigned_rank") or "").strip().lower()
+        rk_norm = str(user_rank or "user").strip().lower()
+        if target_tg is not None:
+            return telegram_id is not None and int(target_tg) == int(telegram_id)
+        if target_rk:
+            return target_rk == rk_norm
+        return True
+
+    async def resolve_models_for_user(
+        self,
+        telegram_id: Optional[int] = None,
+        user_rank: str = "user",
+    ) -> List[Dict[str, Any]]:
         all_rows = await self.list_models()
         result: List[Dict[str, Any]] = []
+        seen_ids = set()
         for row in all_rows:
             if not row.get("is_active", True):
                 continue
-            target_tg = row.get("assigned_telegram_id")
-            if target_tg is None or (telegram_id is not None and target_tg == telegram_id):
-                result.append({
-                    "id": row["model_id"],
-                    "name": row["display_name"],
-                    "provider": row["provider"],
-                    "personal": target_tg is not None,
-                })
+            if not self._model_accessible(row, telegram_id, user_rank):
+                continue
+            mid = str(row["model_id"])
+            if mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+            result.append({
+                "id": mid,
+                "name": row["display_name"],
+                "provider": row["provider"],
+                "personal": row.get("assigned_telegram_id") is not None,
+                "rank": row.get("assigned_rank") or "",
+            })
         return result
+
+    async def resolve_route_candidates(
+        self,
+        requested_model: str,
+        telegram_id: Optional[int] = None,
+        user_rank: str = "user",
+        fallback_base: str = "https://openrouter.ai/api/v1",
+        env_keys: Optional[List[str]] = None,
+        master_pool: Optional[MasterKeyPool] = None,
+    ) -> List[RouteCandidate]:
+        """Resolve ordered upstream `(base_url, api_key, upstream_model)` candidates for a request."""
+        req_clean = str(requested_model or "").strip()
+        req_low = req_clean.lower()
+        all_models = await self.list_models()
+        all_keys = await self._fetch_active_provider_records()
+        rk_norm = str(user_rank or "user").strip().lower()
+
+        matching_rules = [
+            m for m in all_models
+            if m.get("is_active", True)
+            and str(m.get("model_id") or "").strip().lower() == req_low
+            and self._model_accessible(m, telegram_id, rk_norm)
+        ]
+
+        # Priority: personal TG ID -> specific rank -> shared all
+        def _prio(m: Dict[str, Any]) -> Tuple[int, int]:
+            has_tg = 0 if m.get("assigned_telegram_id") is not None else 1
+            has_rk = 0 if m.get("assigned_rank") else 1
+            return (has_tg, has_rk)
+
+        matching_rules.sort(key=_prio)
+        out: List[RouteCandidate] = []
+        seen_pairs = set()
+
+        def _order_by_health(records: List[ProviderKeyRecord]) -> List[ProviderKeyRecord]:
+            if master_pool is None or not records:
+                return records
+            now = time.time()
+            healthy = [r for r in records if master_pool._disabled_until.get(r.api_key, 0.0) <= now]
+            unhealthy = [r for r in records if master_pool._disabled_until.get(r.api_key, 0.0) > now]
+            if healthy:
+                idx = master_pool._index % len(healthy)
+                master_pool._index = (master_pool._index + 1) % max(1, len(healthy))
+                healthy = healthy[idx:] + healthy[:idx]
+            return healthy + unhealthy
+
+        def _append(b_url: str, key: str, up_model: str, prov: str, src: str) -> None:
+            pair = (b_url.rstrip("/"), key, up_model)
+            if not b_url or not key or pair in seen_pairs:
+                return
+            seen_pairs.add(pair)
+            out.append(RouteCandidate(base_url=b_url.rstrip("/"), api_key=key, upstream_model=up_model, provider=prov, source=src))
+
+        key_by_id = {r.id: r for r in all_keys}
+
+        for rule in matching_rules:
+            prov = str(rule.get("provider") or "openrouter").lower()
+            up_model = str(rule.get("upstream_model") or req_clean).strip() or req_clean
+            rule_base = str(rule.get("base_url") or PROVIDER_BASE_URLS.get(prov) or fallback_base).strip().rstrip("/")
+            target_pk = str(rule.get("key_id") or "").strip()
+            target_mk = str(rule.get("multikey_pool") or "").strip()
+
+            if target_pk and target_pk in key_by_id:
+                rec = key_by_id[target_pk]
+                _append(rule.get("base_url") or rec.base_url or rule_base, rec.api_key, up_model, prov, f"key:{rec.label}")
+
+            if target_mk:
+                pool_recs = [r for r in all_keys if r.pool_name == target_mk]
+                for rec in _order_by_health(pool_recs):
+                    _append(rule.get("base_url") or rec.base_url or rule_base, rec.api_key, up_model, prov, f"multikey:{target_mk}")
+
+            if not target_pk and not target_mk:
+                # Auto-pick active keys matching provider + user access
+                prov_recs = [
+                    r for r in all_keys
+                    if r.provider.lower() == prov
+                    and (
+                        (telegram_id is not None and r.assigned_telegram_id == telegram_id)
+                        or (r.assigned_rank and r.assigned_rank == rk_norm)
+                        or (r.assigned_telegram_id is None and not r.assigned_rank)
+                    )
+                ]
+                prov_recs.sort(key=lambda r: (0 if r.assigned_telegram_id is not None else 1, 0 if r.assigned_rank else 1))
+                for rec in _order_by_health(prov_recs):
+                    _append(rule.get("base_url") or rec.base_url or rule_base, rec.api_key, up_model, prov, f"prov:{prov}")
+
+        # Fallback: standard provider key pool when no custom route rule matched
+        if not out:
+            user_keys = await self.resolve_provider_keys_for_user(telegram_id=telegram_id, user_rank=rk_norm)
+            for rec in _order_by_health(user_keys):
+                _append(rec.base_url or fallback_base, rec.api_key, req_clean, rec.provider, rec.label)
+            for ek in (env_keys or []):
+                _append(fallback_base, ek, req_clean, "env", "MASTER_API_KEY")
+
+        return out
 
     # ── Telegram Registration / Login Exchange ──
     async def create_tg_auth_code(self, telegram_id: int, username: str = "", first_name: str = "") -> str:

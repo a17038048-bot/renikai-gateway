@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RenikAI — Модульный ИИ-кокпит для Windows</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="apple-touch-icon" href="/logo.png">
   <style>
     :root {
       --bg: #010103;
@@ -39,8 +41,10 @@
       margin-bottom: 36px; padding: 12px 18px; border-radius: 16px;
       background: rgba(10, 14, 24, 0.78); border: 1px solid var(--border); backdrop-filter: blur(18px);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
-    .orb { width: 28px; height: 28px; border-radius: 9px; background: radial-gradient(circle at 35% 35%, #7ff9ff, #00b7ff 60%, #0b2a4a); animation: orbPulse 3s ease-in-out infinite; }
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 800; font-size: 16.5px; letter-spacing: .2px; }
+    .brand-logo { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; border: 1px solid rgba(0,240,255,.45); animation: orbPulse 3s ease-in-out infinite; display: block; }
+    .hero-brand { display: flex; align-items: center; gap: 18px; margin-bottom: 10px; }
+    .hero-logo { width: 68px; height: 68px; border-radius: 18px; object-fit: cover; border: 1px solid rgba(0,240,255,.55); box-shadow: 0 0 32px rgba(0,240,255,.35); flex-shrink: 0; }
     .langs { display: flex; gap: 6px; flex-wrap: wrap; }
     .lang-btn {
       background: rgba(255,255,255,0.04); color: var(--muted); border: 1px solid var(--border);
@@ -89,7 +93,7 @@
 
   <div class="container">
     <nav class="nav">
-      <div class="brand"><div class="orb"></div><span>RenikAI</span></div>
+      <div class="brand"><img class="brand-logo" src="/logo.png" alt="RenikAI"><span>RenikAI</span></div>
       <div class="langs">
         <button class="lang-btn" onclick="setLang('uk',this)">Українська</button>
         <button class="lang-btn active" onclick="setLang('ru',this)">Русский</button>
@@ -99,140 +103,156 @@
     </nav>
 
     <section class="hero">
-      <span class="pill" id="verPill" data-i18n="pill">RenikAI Windows · Поиск последнего релиза...</span>
-      <h1 data-i18n="title">Модульный ИИ-кокпит для Windows</h1>
+      <div class="hero-brand">
+        <img class="hero-logo" src="/logo.png" alt="RenikAI Logo">
+        <span class="pill" id="verPill" data-i18n="pill">RenikAI для Windows · Новое поколение ИИ</span>
+      </div>
+      <h1 data-i18n="title">Ваш интеллектуальный ИИ-кокпит для Windows</h1>
       <p class="lead" data-i18n="lead">
-        Единое рабочее пространство для облачных и локальных моделей: режимы агента, долгосрочная память, экономия токенов, подключение программ ПК, вход через @Renikaibot и защищённые автообновления.
+        Мощное рабочее пространство нового поколения: живой 3D-голос, автономные режимы агента, долгосрочная память, подключение локальных моделей и инструментов ПК — быстро, красиво и без лишних настроек.
       </p>
       <div class="actions">
-        <a class="btn btn-primary" id="dlBtn" href="https://github.com/a17038048-bot/RenikAI/releases/latest" data-i18n="dl">Скачать RenikAI_Setup.exe</a>
+        <a class="btn btn-primary" id="dlBtn" href="https://t.me/Renikaibot" target="_blank" rel="noopener" data-i18n="dl">Скачать RenikAI для Windows</a>
         <a class="btn btn-ghost" id="tgBtn" href="https://t.me/Renikaibot" target="_blank" rel="noopener" data-i18n="tg">Войти через @Renikaibot</a>
       </div>
       <div id="metaBox" style="color:var(--muted);font-size:13px" data-i18n="meta">
-        Windows 10/11 (x64) · Прямой установщик с GitHub Releases · Подпись обновлений Ed25519 + SHA-256
+        Windows 10/11 (x64) · Быстрый старт за 1 минуту · Умный 3D-ассистент и тихие автообновления
       </div>
     </section>
 
     <div class="grid">
       <div class="card">
         <h3 data-i18n="c1t">Режимы агента и Конструктор ИИ</h3>
-        <p data-i18n="c1d">Билд, План, Грилинг, Глубокий веб-поиск, Мульти-агент и Авто, а также ползунок усилия рассуждений (от Выкл до Макс) и конструктор системных правил.</p>
+        <p data-i18n="c1d">Билд, План, Грилинг, Глубокий поиск, Мульти-агент и Авто: управляйте глубиной рассуждений и настраивайте стиль работы под свои задачи.</p>
       </div>
       <div class="card">
-        <h3 data-i18n="c2t">Долгосрочная память и экономия токенов</h3>
-        <p data-i18n="c2d">RenikAI запоминает факты и стиль работы, сжимает историю диалога (Token Saver) и умеет улучшать ваш черновик промпта в 1 клик перед отправкой.</p>
+        <h3 data-i18n="c2t">Долгая память и экономия токенов</h3>
+        <p data-i18n="c2d">RenikAI запоминает важные факты и ваш стиль общения, сжимает длинные диалоги и улучшает формулировку запроса в 1 клик перед отправкой.</p>
       </div>
       <div class="card">
-        <h3 data-i18n="c3t">Подключение программ и лимиты</h3>
-        <p data-i18n="c3d">Интеграция с Antigravity, Ollama, LM Studio, ZCode, WorkBuddy и ИИшко. Отслеживание квот в реальном времени и авто-переключение моделей при исчерпании лимитов.</p>
+        <h3 data-i18n="c3t">Подключение программ и IDE</h3>
+        <p data-i18n="c3d">Синхронизация с Antigravity, Ollama, LM Studio, ZCode, WorkBuddy и ИИшко, перенос чатов и контроль лимитов в реальном времени.</p>
       </div>
       <div class="card">
-        <h3 data-i18n="c4t">Облачный шлюз и @Renikaibot</h3>
-        <p data-i18n="c4d">Мастер-ключи провайдеров хранятся строго на сервере с авто-балансировкой. Вход в программу через @Renikaibot без ручного ввода ключей и паролей.</p>
+        <h3 data-i18n="c4t">Облачный доступ и @Renikaibot</h3>
+        <p data-i18n="c4d">Моментальный вход через Telegram без ручного ввода сложных настроек — личный профиль, модели и переписка с ассистентом всегда под рукой.</p>
       </div>
       <div class="card">
-        <h3 data-i18n="c5t">Защищённые автообновления</h3>
-        <p data-i18n="c5d">Отдельный модуль <code>updater.exe</code> проверяет TLS SPKI pin, контрольную сумму SHA-256 и цифровую подпись Ed25519 перед обновлением файлов.</p>
+        <h3 data-i18n="c5t">Тихие автоматические обновления</h3>
+        <p data-i18n="c5d">Новые функции, улучшения скорости и модели приходят в фоновом режиме без лишних действий — вы всегда работаете на актуальной версии.</p>
       </div>
       <div class="card">
-        <h3 data-i18n="c6t">Голос, скриншоты и темы</h3>
-        <p data-i18n="c6d">Голосовой ввод и озвучка, захват области экрана/окна для анализа, плавающий 3D-аватар и темы Obsidian Liquid Glass, Dracula, Catppuccin, Nord и другие.</p>
+        <h3 data-i18n="c6t">3D-аватары, живой голос и темы</h3>
+        <p data-i18n="c6d">Плавающий 3D-аватар, естественный голосовой диалог в реальном времени, анализ экрана и коллекция тем во главе с Obsidian Liquid Glass.</p>
       </div>
     </div>
 
     <footer>
-      <span>RenikAI Desktop · Cloudflare Pages + GitHub Releases + FastAPI Gateway</span>
-      <span id="footRight">Telegram: @Renikaibot</span>
+      <span data-i18n="footLeft">RenikAI · Интеллектуальная среда для работы и творчества</span>
+      <span id="footRight" data-i18n="footRight">Telegram-бот: @Renikaibot</span>
     </footer>
   </div>
 
   <script>
     const I18N = {
       ru: {
-        pill: "RenikAI Windows · Поиск последнего релиза...",
-        title: "Модульный ИИ-кокпит для Windows",
-        lead: "Единое рабочее пространство для облачных и локальных моделей: режимы агента, долгосрочная память, экономия токенов, подключение программ ПК, вход через @Renikaibot и защищённые автообновления.",
-        dl: "Скачать RenikAI_Setup.exe",
+        docTitle: "RenikAI — Интеллектуальный ИИ-кокпит для Windows",
+        pill: "RenikAI для Windows · Новое поколение ИИ",
+        title: "Ваш интеллектуальный ИИ-кокпит для Windows",
+        lead: "Мощное рабочее пространство нового поколения: живой 3D-голос, автономные режимы агента, долгосрочная память, подключение локальных моделей и инструментов ПК — быстро, красиво и без лишних настроек.",
+        dl: "Скачать RenikAI для Windows",
         tg: "Войти через @Renikaibot",
-        meta: "Windows 10/11 (x64) · Прямой установщик с GitHub Releases · Подпись обновлений Ed25519 + SHA-256",
+        meta: "Windows 10/11 (x64) · Быстрый старт за 1 минуту · Умный 3D-ассистент и тихие автообновления",
         c1t: "Режимы агента и Конструктор ИИ",
-        c1d: "Билд, План, Грилинг, Глубокий веб-поиск, Мульти-агент и Авто, а также ползунок усилия рассуждений (от Выкл до Макс) и конструктор системных правил.",
-        c2t: "Долгосрочная память и экономия токенов",
-        c2d: "RenikAI запоминает факты и стиль работы, сжимает историю диалога (Token Saver) и умеет улучшать ваш черновик промпта в 1 клик перед отправкой.",
-        c3t: "Подключение программ и лимиты",
-        c3d: "Интеграция с Antigravity, Ollama, LM Studio, ZCode, WorkBuddy и ИИшко. Отслеживание квот в реальном времени и авто-переключение моделей при исчерпании лимитов.",
-        c4t: "Облачный шлюз и @Renikaibot",
-        c4d: "Мастер-ключи провайдеров хранятся строго на сервере с авто-балансировкой. Вход в программу через @Renikaibot без ручного ввода ключей и паролей.",
-        c5t: "Защищённые автообновления",
-        c5d: "Отдельный модуль updater.exe проверяет TLS SPKI pin, контрольную сумму SHA-256 и цифровую подпись Ed25519 перед обновлением файлов.",
-        c6t: "Голос, скриншоты и темы",
-        c6d: "Голосовой ввод и озвучка, захват области экрана/окна для анализа, плавающий 3D-аватар и темы Obsidian Liquid Glass, Dracula, Catppuccin, Nord и другие."
+        c1d: "Билд, План, Грилинг, Глубокий поиск, Мульти-агент и Авто: управляйте глубиной рассуждений и настраивайте стиль работы под свои задачи.",
+        c2t: "Долгая память и экономия токенов",
+        c2d: "RenikAI запоминает важные факты и ваш стиль общения, сжимает длинные диалоги и улучшает формулировку запроса в 1 клик перед отправкой.",
+        c3t: "Подключение программ и IDE",
+        c3d: "Синхронизация с Antigravity, Ollama, LM Studio, ZCode, WorkBuddy и ИИшко, перенос чатов и контроль лимитов в реальном времени.",
+        c4t: "Облачный доступ и @Renikaibot",
+        c4d: "Моментальный вход через Telegram без ручного ввода сложных настроек — личный профиль, модели и переписка с ассистентом всегда под рукой.",
+        c5t: "Тихие автоматические обновления",
+        c5d: "Новые функции, улучшения скорости и модели приходят в фоновом режиме без лишних действий — вы всегда работаете на актуальной версии.",
+        c6t: "3D-аватары, живой голос и темы",
+        c6d: "Плавающий 3D-аватар, естественный голосовой диалог в реальном времени, анализ экрана и коллекция тем во главе с Obsidian Liquid Glass.",
+        footLeft: "RenikAI · Интеллектуальная среда для работы и творчества",
+        footRight: "Telegram-бот: @Renikaibot"
       },
       uk: {
-        pill: "RenikAI Windows · Пошук останнього релізу...",
-        title: "Модульний ШІ-кокпіт для Windows",
-        lead: "Єдиний робочий простір для хмарних і локальних моделей: режими агента, довготривала пам'ять, економія токенів, підключення програм ПК, вхід через @Renikaibot та захищені автооновлення.",
-        dl: "Завантажити RenikAI_Setup.exe",
+        docTitle: "RenikAI — Інтелектуальний ШІ-кокпіт для Windows",
+        pill: "RenikAI для Windows · Нове покоління ШІ",
+        title: "Ваш інтелектуальний ШІ-кокпіт для Windows",
+        lead: "Потужний робочий простір нового покоління: живий 3D-голос, автономні режими агента, довготривала памʼять, підключення локальних моделей та інструментів ПК — швидко, стильно й без зайвих налаштувань.",
+        dl: "Завантажити RenikAI для Windows",
         tg: "Увійти через @Renikaibot",
-        meta: "Windows 10/11 (x64) · Прямий інсталятор з GitHub Releases · Підпис оновлень Ed25519 + SHA-256",
+        meta: "Windows 10/11 (x64) · Швидкий старт за 1 хвилину · Розумний 3D-асистент і тихі автооновлення",
         c1t: "Режими агента та Конструктор ШІ",
-        c1d: "Білд, План, Грилінг, Глибокий веб-пошук, Мульті-агент та Авто, а також регулятор зусиль міркувань (від Вимк до Макс) і конструктор системних правил.",
-        c2t: "Довготривала пам'ять та економія токенів",
-        c2d: "RenikAI запам'ятовує факти й стиль роботи, стискає історію діалогу (Token Saver) та покращує чернетку вашого промпта в 1 клік перед відправкою.",
-        c3t: "Підключення програм і ліміти",
-        c3d: "Інтеграція з Antigravity, Ollama, LM Studio, ZCode, WorkBuddy та ІІшко. Відстеження квот у реальному часі та автоперемикання моделей при вичерпанні лімітів.",
-        c4t: "Хмарний шлюз і @Renikaibot",
-        c4d: "Майстер-ключі провайдерів зберігаються суворо на сервері з автобалансуванням. Вхід у програму через @Renikaibot без ручного введення ключів і паролів.",
-        c5t: "Захищені автооновлення",
-        c5d: "Окремий модуль updater.exe перевіряє TLS SPKI pin, контрольну суму SHA-256 та цифровий підпис Ed25519 перед заміною файлів.",
-        c6t: "Голос, скріншоти та теми",
-        c6d: "Голосове введення й озвучення, захоплення області екрана/вікна для аналізу, плаваючий 3D-аватар і теми Obsidian Liquid Glass, Dracula, Catppuccin, Nord та інші."
+        c1d: "Білд, План, Грилінг, Глибокий пошук, Мульті-агент та Авто: керуйте глибиною міркувань і налаштовуйте стиль роботи під свої завдання.",
+        c2t: "Довга памʼять та економія токенів",
+        c2d: "RenikAI запамʼятовує важливі факти та ваш стиль спілкування, стискає довгі діалоги й покращує запит в 1 клік перед відправкою.",
+        c3t: "Підключення програм та IDE",
+        c3d: "Синхронізація з Antigravity, Ollama, LM Studio, ZCode, WorkBuddy та ІІшко, перенесення чатів і контроль лімітів у реальному часі.",
+        c4t: "Хмарний доступ і @Renikaibot",
+        c4d: "Миттєвий вхід через Telegram без ручного введення складних налаштувань — особистий профіль, моделі та спілкування з асистентом завжди поруч.",
+        c5t: "Тихі автоматичні оновлення",
+        c5d: "Нові функції, прискорення та свіжі можливості завантажуються у фоні без зайвих дій — ви завжди працюєте на актуальній версії.",
+        c6t: "3D-аватари, живий голос і теми",
+        c6d: "Плаваючий 3D-аватар, природний голосовий діалог у реальному часі, аналіз екрана та колекція тем на чолі з Obsidian Liquid Glass.",
+        footLeft: "RenikAI · Інтелектуальне середовище для роботи й творчості",
+        footRight: "Telegram-бот: @Renikaibot"
       },
       en: {
-        pill: "RenikAI Windows · Checking latest release...",
-        title: "Modular AI Cockpit for Windows",
-        lead: "A unified workspace for cloud and local AI models: agent modes, long-term memory, token saving, local app integrations, @Renikaibot sign-in, and cryptographically signed auto-updates.",
-        dl: "Download RenikAI_Setup.exe",
+        docTitle: "RenikAI — Intelligent AI Cockpit for Windows",
+        pill: "RenikAI for Windows · Next-Gen AI Workspace",
+        title: "Your Intelligent AI Cockpit for Windows",
+        lead: "A next-generation workspace bringing together real-time 3D voice interaction, autonomous agent modes, long-term memory, and local app integrations — fast, sleek, and effortless.",
+        dl: "Download RenikAI for Windows",
         tg: "Sign in via @Renikaibot",
-        meta: "Windows 10/11 (x64) · Direct GitHub Releases installer · Ed25519 + SHA-256 verified updates",
+        meta: "Windows 10/11 (x64) · 1-minute setup · 3D voice assistant & seamless background updates",
         c1t: "Agent Modes & AI Constructor",
-        c1d: "Build, Plan, Grilling, Deep Search, Multi-agent, and Auto modes with adjustable reasoning effort (Off to Max) and custom system rules.",
+        c1d: "Build, Plan, Grilling, Deep Search, Multi-agent, and Auto modes with adjustable reasoning depth and custom behavior rules.",
         c2t: "Long-Term Memory & Token Saver",
-        c2d: "Remembers your preferences and project facts, compacts conversation context automatically, and upgrades your draft prompts with 1 click.",
-        c3t: "App Integrations & Quota Tracking",
-        c3d: "Connects Antigravity, Ollama, LM Studio, ZCode, WorkBuddy, and IISHKO IDE. Live limit monitoring with automatic model failover.",
-        c4t: "Cloud Gateway & @Renikaibot",
-        c4d: "Master provider keys stay safely on the server with automatic load balancing. Seamless sign-in through @Renikaibot without sharing raw keys.",
-        c5t: "Hardened Auto-Updater",
-        c5d: "Standalone updater.exe verifies TLS SPKI pinning, SHA-256 checksums, and Ed25519 signatures before atomic file replacement.",
-        c6t: "Voice, Screenshots & Themes",
-        c6d: "Voice input and TTS, region/window screenshot capture, floating 3D orb avatar, and Obsidian Liquid Glass, Dracula, Catppuccin, Nord themes."
+        c2d: "Remembers key project facts and your preferences, compresses long conversations, and refines draft prompts in 1 click.",
+        c3t: "App & IDE Integrations",
+        c3d: "Seamless sync with Antigravity, Ollama, LM Studio, ZCode, WorkBuddy, and IISHKO IDE, with workspace chat import and live quota tracking.",
+        c4t: "Cloud Access & @Renikaibot",
+        c4d: "Instant Telegram sign-in without manual setup — your personal profile, available models, and mobile assistant stay in sync everywhere.",
+        c5t: "Silent Automatic Updates",
+        c5d: "New features, performance upgrades, and improvements arrive quietly in the background so you are always up to date.",
+        c6t: "3D Avatars, Live Voice & Themes",
+        c6d: "Floating 3D avatar, natural real-time voice dialogue, screen vision capture, and Obsidian Liquid Glass themes.",
+        footLeft: "RenikAI · Intelligent workspace for work and creation",
+        footRight: "Telegram bot: @Renikaibot"
       },
       tr: {
-        pill: "RenikAI Windows · Son sürüm kontrol ediliyor...",
-        title: "Windows için Modüler Yapay Zeka Kokpiti",
-        lead: "Bulut ve yerel modeller için birleşik çalışma alanı: ajan modları, uzun süreli bellek, token tasarrufu, PC program bağlantıları, @Renikaibot ile giriş ve imzalı otomatik güncellemeler.",
-        dl: "RenikAI_Setup.exe İndir",
+        docTitle: "RenikAI — Windows için Akıllı Yapay Zeka Kokpiti",
+        pill: "Windows için RenikAI · Yeni Nesil Yapay Zeka",
+        title: "Windows için Akıllı Yapay Zeka Kokpitiniz",
+        lead: "Canlı 3D sesli etkileşim, otonom ajan modları, uzun süreli bellek ve yerel program entegrasyonlarını bir araya getiren yeni nesil çalışma alanı — hızlı, şık ve zahmetsiz.",
+        dl: "Windows için RenikAI İndir",
         tg: "@Renikaibot ile Giriş Yap",
-        meta: "Windows 10/11 (x64) · GitHub Releases kurulumu · Ed25519 + SHA-256 doğrulamalı güncellemeler",
+        meta: "Windows 10/11 (x64) · 1 dakikada kurulum · 3D sesli asistan ve sessiz otomatik güncellemeler",
         c1t: "Ajan Modları ve YZ Oluşturucu",
-        c1d: "Build, Plan, Grilling, Derin Arama, Çoklu Ajan ve Otomatik modlar; ayarlanabilir akıl yürütme seviyesi ve özel sistem kuralları.",
+        c1d: "Build, Plan, Grilling, Derin Arama, Çoklu Ajan ve Otomatik modlar; ayarlanabilir akıl yürütme derinliği ve özel kurallar.",
         c2t: "Uzun Süreli Bellek ve Token Tasarrufu",
-        c2d: "Çalışma tarzınızı ve bilgileri hatırlar, sohbet geçmişini sıkıştırır ve taslak istemlerinizi tek tıkla geliştirir.",
-        c3t: "Program Bağlantıları ve Limitler",
-        c3d: "Antigravity, Ollama, LM Studio, ZCode, WorkBuddy ve IISHKO IDE entegrasyonu. Gerçek zamanlı kota takibi ve otomatik model geçişi.",
-        c4t: "Bulut Ağ Geçidi ve @Renikaibot",
-        c4d: "Ana API anahtarları otomatik yük dengeleme ile sunucuda güvende tutulur. @Renikaibot üzerinden şifresiz ve kolay giriş.",
-        c5t: "Güvenli Otomatik Güncelleyici",
-        c5d: "Bağımsız updater.exe modülü dosyaları değiştirmeden önce TLS SPKI pin, SHA-256 ve Ed25519 imzasını doğrular.",
-        c6t: "Ses, Ekran Görüntüsü ve Temalar",
-        c6d: "Sesli giriş ve okuma, ekran/pencere yakalama, 3D avatar ve Obsidian Liquid Glass, Dracula, Catppuccin, Nord temaları."
+        c2d: "Önemli proje bilgilerini ve tarzınızı hatırlar, uzun sohbetleri sıkıştırır ve istemlerinizi göndermeden önce tek tıkla iyileştirir.",
+        c3t: "Program ve IDE Entegrasyonları",
+        c3d: "Antigravity, Ollama, LM Studio, ZCode, WorkBuddy ve IISHKO IDE ile senkronizasyon, sohbet aktarımı ve anlık kota takibi.",
+        c4t: "Bulut Erişimi ve @Renikaibot",
+        c4d: "Karmaşık ayarlar olmadan Telegram ile anında giriş — kişisel profiliniz, modelleriniz ve mobil asistanınız her an yanınızda.",
+        c5t: "Sessiz Otomatik Güncellemeler",
+        c5d: "Yeni özellikler ve hız iyileştirmeleri arka planda sessizce yüklenir, her zaman en güncel sürümü kullanırsınız.",
+        c6t: "3D Avatarlar, Canlı Ses ve Temalar",
+        c6d: "Yüzen 3D avatar, gerçek zamanlı doğal sesli sohbet, ekran analizi ve Obsidian Liquid Glass başta olmak üzere modern temalar.",
+        footLeft: "RenikAI · Çalışma ve üretim için akıllı ortam",
+        footRight: "Telegram botu: @Renikaibot"
       }
     };
 
     function setLang(lang, btn) {
       const dict = I18N[lang] || I18N.ru;
       document.documentElement.lang = lang;
+      if (dict.docTitle) document.title = dict.docTitle;
       localStorage.setItem("renik_site_lang", lang);
       document.querySelectorAll(".lang-btn").forEach(b => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
@@ -254,10 +274,11 @@
         if (!res.ok) return;
         const rel = await res.json();
         const exe = (rel.assets || []).find(a => /RenikAI_Setup_.*\.exe$/i.test(a.name));
-        document.getElementById("verPill").textContent = `Release: ${rel.tag_name}`;
+        document.getElementById("verPill").textContent = `RenikAI ${rel.tag_name} · Windows`;
         if (exe) {
           const btn = document.getElementById("dlBtn");
           btn.href = exe.browser_download_url;
+          btn.removeAttribute("target");
           btn.textContent = `${exe.name} (${(exe.size / 1048576).toFixed(1)} MB)`;
         }
       } catch (_) {}
