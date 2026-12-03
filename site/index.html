@@ -84,10 +84,64 @@
     .card p { margin: 0; color: var(--muted); font-size: 13.5px; }
     code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: rgba(255,255,255,0.07); padding: 2px 6px; border-radius: 6px; color: #7ff9ff; }
     footer { margin-top: 48px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--border); padding-top: 20px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+
+    /* Inferno / 666 Easter Egg Theme */
+    body { transition: background 0.9s ease, color 0.5s ease; }
+    body.hell-mode {
+      --bg: #070101;
+      --card: rgba(24, 6, 6, 0.84);
+      --border: rgba(255, 72, 24, 0.24);
+      --text: #fff1eb;
+      --muted: #dca395;
+      --neon: #ff3b1d;
+      --accent: #ff8a00;
+      background: radial-gradient(ellipse at 50% 108%, rgba(255, 68, 0, 0.34), transparent 56%), radial-gradient(ellipse at 50% -10%, rgba(190, 18, 18, 0.25), transparent 52%), #070101;
+    }
+    body.hell-mode .nav { background: rgba(20, 5, 5, 0.84); border-color: rgba(255, 72, 24, 0.34); box-shadow: 0 0 28px rgba(255, 45, 0, 0.14); }
+    body.hell-mode .brand-logo, body.hell-mode .hero-logo { border-color: rgba(255, 75, 25, 0.85); box-shadow: 0 0 32px rgba(255, 60, 0, 0.72), 0 0 12px rgba(255, 165, 0, 0.5); filter: hue-rotate(165deg) saturate(1.65) contrast(1.08); }
+    body.hell-mode .pill { background: rgba(255, 56, 16, 0.16); color: #ffd0bf; border-color: rgba(255, 84, 32, 0.55); box-shadow: 0 0 18px rgba(255, 60, 0, 0.28); }
+    body.hell-mode .btn-primary { background: linear-gradient(135deg, rgba(255, 48, 16, 0.34), rgba(255, 128, 0, 0.25)); border-color: rgba(255, 84, 24, 0.78); box-shadow: 0 0 28px rgba(255, 55, 0, 0.36); color: #fff7f2; }
+    body.hell-mode .btn-primary:hover { background: linear-gradient(135deg, rgba(255, 64, 18, 0.5), rgba(255, 145, 0, 0.36)); box-shadow: 0 0 42px rgba(255, 80, 0, 0.58); }
+    body.hell-mode .card { animation: hellFlicker 3.6s ease-in-out infinite alternate; }
+    body.hell-mode .card:hover { border-color: rgba(255, 92, 28, 0.75); box-shadow: 0 14px 36px rgba(255, 40, 0, 0.26); }
+    body.hell-mode .lang-btn.active { background: rgba(255, 58, 18, 0.24); border-color: #ff4518; color: #ffeae2; }
+    body.hell-mode code { color: #ffad85; }
+    @keyframes hellFlicker {
+      0% { box-shadow: 0 0 14px rgba(255, 45, 0, 0.08); }
+      50% { box-shadow: 0 0 24px rgba(255, 80, 0, 0.18); }
+      100% { box-shadow: 0 0 16px rgba(220, 20, 0, 0.12); }
+    }
+    #hell666Overlay {
+      position: fixed; inset: 0; z-index: 99; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      pointer-events: none; opacity: 0; transition: opacity 0.45s ease;
+      background: radial-gradient(circle at center, rgba(255, 48, 0, 0.22), rgba(0, 0, 0, 0.72) 68%);
+    }
+    #hell666Overlay.show { opacity: 1; }
+    .hell666-num {
+      font-size: clamp(86px, 18vw, 180px); font-weight: 900; letter-spacing: 0.08em; line-height: 1;
+      background: linear-gradient(180deg, #fff6b3 0%, #ff9d00 42%, #ff2600 82%, #7f0000 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      filter: drop-shadow(0 0 28px rgba(255, 65, 0, 0.95)) drop-shadow(0 0 64px rgba(255, 20, 0, 0.8));
+      animation: burn666 0.9s ease-out forwards;
+    }
+    @keyframes burn666 {
+      0% { transform: scale(0.45); filter: blur(10px) drop-shadow(0 0 0 rgba(255,50,0,0)); }
+      55% { transform: scale(1.08); filter: blur(0) drop-shadow(0 0 42px rgba(255,95,0,1)); }
+      100% { transform: scale(1); }
+    }
+    #hellResetBtn {
+      display: none; position: fixed; right: 18px; bottom: 18px; z-index: 95;
+      background: rgba(28, 6, 4, 0.88); color: #ffb899; border: 1px solid rgba(255, 75, 24, 0.6);
+      border-radius: 999px; padding: 7px 14px; font-size: 12px; font-weight: 700; cursor: pointer;
+      box-shadow: 0 0 18px rgba(255, 50, 0, 0.35);
+    }
+    body.hell-mode #hellResetBtn { display: inline-flex; align-items: center; gap: 6px; }
   </style>
 </head>
 <body>
   <canvas id="bgCanvas"></canvas>
+  <div id="hell666Overlay" aria-hidden="true"><div class="hell666-num">666</div></div>
+  <button id="hellResetBtn" type="button" onclick="exitHellMode()">666 · Reset Theme</button>
   <div class="hud-corner hud-tl"></div><div class="hud-corner hud-tr"></div>
   <div class="hud-corner hud-bl"></div><div class="hud-corner hud-br"></div>
 
@@ -288,28 +342,223 @@
       const c = document.getElementById("bgCanvas"), x = c.getContext("2d");
       let w, h, mx = -999, my = -999;
       const pts = Array.from({length: 52}, () => ({x: Math.random(), y: Math.random(), vx: (Math.random() - .5) * .0004, vy: (Math.random() - .5) * .0004, r: 1.3 + Math.random() * 1.8}));
+      // Hidden constellation forming the digit "6" on the right side
+      const sixNorm = [
+        [0.91, 0.21],
+        [0.85, 0.25],
+        [0.81, 0.35],
+        [0.82, 0.47],
+        [0.89, 0.51],
+        [0.93, 0.42],
+        [0.86, 0.37],
+      ];
+      let linked = [];
+      let hellActive = false;
+      let flashTimer = null;
+      const flames = Array.from({length: 68}, () => ({
+        x: Math.random(),
+        y: 1 + Math.random() * 0.25,
+        vy: 0.0022 + Math.random() * 0.0042,
+        vx: (Math.random() - 0.5) * 0.0008,
+        r: 12 + Math.random() * 34,
+        life: Math.random(),
+      }));
+      const embers = Array.from({length: 75}, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        vy: 0.0014 + Math.random() * 0.0036,
+        vx: (Math.random() - 0.5) * 0.0012,
+        r: 1.0 + Math.random() * 2.4,
+        phase: Math.random() * 6.28,
+      }));
+
       const rs = () => { w = c.width = innerWidth; h = c.height = innerHeight; };
       addEventListener("resize", rs); rs();
       addEventListener("mousemove", e => { mx = e.clientX; my = e.clientY; });
-      function draw() {
+
+      function getSixPts() {
+        const narrow = w < 860;
+        return sixNorm.map(([nx, ny]) => ({
+          x: (narrow ? (nx - 0.14) : nx) * w,
+          y: ny * h,
+        }));
+      }
+
+      function triggerHell() {
+        hellActive = true;
+        document.body.classList.add("hell-mode");
+        const ov = document.getElementById("hell666Overlay");
+        if (ov) {
+          ov.classList.add("show");
+          clearTimeout(flashTimer);
+          flashTimer = setTimeout(() => ov.classList.remove("show"), 2600);
+        }
+      }
+
+      window.exitHellMode = function () {
+        hellActive = false;
+        linked = [];
+        document.body.classList.remove("hell-mode");
+        const ov = document.getElementById("hell666Overlay");
+        if (ov) ov.classList.remove("show");
+      };
+
+      addEventListener("keydown", e => {
+        if (e.key === "Escape" && hellActive) window.exitHellMode();
+      });
+
+      addEventListener("click", e => {
+        if (hellActive) return;
+        if (e.target && e.target.closest && e.target.closest("a,button,input,select,textarea")) return;
+        const sPts = getSixPts();
+        let hit = -1, bestD = 30;
+        for (let i = 0; i < sPts.length; i++) {
+          const d = Math.hypot(e.clientX - sPts[i].x, e.clientY - sPts[i].y);
+          if (d < bestD) { bestD = d; hit = i; }
+        }
+        if (hit < 0) {
+          if (linked.length) linked = [];
+          return;
+        }
+        if (!linked.includes(hit)) {
+          if (linked.length === 0) {
+            linked.push(hit);
+          } else {
+            const last = linked[linked.length - 1];
+            // Accept adjacent step along the "6" path (or closing the loop 6->2)
+            const isStep = Math.abs(hit - last) === 1 || (last === 6 && hit === 2) || (last === 2 && hit === 6);
+            if (isStep) {
+              linked.push(hit);
+            } else {
+              linked = [hit];
+            }
+          }
+        }
+        if (linked.length === sPts.length) {
+          triggerHell();
+        }
+      });
+
+      function draw(t) {
         x.clearRect(0, 0, w, h);
+        const ts = (t || 0) * 0.001;
+
+        if (hellActive) {
+          x.save();
+          x.globalCompositeOperation = "lighter";
+          for (const f of flames) {
+            f.y -= f.vy;
+            f.x += f.vx + Math.sin(ts * 3 + f.life * 6) * 0.0005;
+            f.life += 0.014;
+            if (f.y < 0.62 || f.life > 1.35) {
+              f.x = Math.random();
+              f.y = 1.04 + Math.random() * 0.1;
+              f.life = 0;
+            }
+            const fx = f.x * w, fy = f.y * h;
+            const alpha = Math.max(0, Math.min(0.45, (1.15 - f.life) * 0.42));
+            const grad = x.createRadialGradient(fx, fy, 1, fx, fy, f.r * (1.2 - f.life * 0.35));
+            grad.addColorStop(0, `rgba(255, 220, 90, ${alpha})`);
+            grad.addColorStop(0.42, `rgba(255, 78, 12, ${alpha * 0.85})`);
+            grad.addColorStop(1, "rgba(180, 10, 0, 0)");
+            x.fillStyle = grad;
+            x.beginPath();
+            x.arc(fx, fy, f.r, 0, 6.283);
+            x.fill();
+          }
+          for (const em of embers) {
+            em.y -= em.vy;
+            em.x += em.vx + Math.sin(ts * 4 + em.phase) * 0.0007;
+            if (em.y < -0.05) { em.y = 1.03; em.x = Math.random(); }
+            const ex = em.x * w, ey = em.y * h;
+            const glow = 0.45 + 0.5 * Math.sin(ts * 7 + em.phase);
+            x.beginPath();
+            x.arc(ex, ey, em.r, 0, 6.283);
+            x.fillStyle = `rgba(255, ${Math.floor(110 + glow * 110)}, 25, ${0.35 + glow * 0.5})`;
+            x.fill();
+          }
+          x.restore();
+        }
+
         for (const p of pts) {
           p.x += p.vx; p.y += p.vy;
           if (p.x < 0 || p.x > 1) p.vx *= -1;
           if (p.y < 0 || p.y > 1) p.vy *= -1;
           const px = p.x * w, py = p.y * h, dm = Math.hypot(px - mx, py - my);
           x.beginPath(); x.arc(px, py, dm < 160 ? p.r * 1.8 : p.r, 0, 6.283);
-          x.fillStyle = dm < 160 ? "rgba(0,240,255,.78)" : "rgba(56,189,248,.34)";
+          x.fillStyle = hellActive
+            ? (dm < 160 ? "rgba(255,110,30,.85)" : "rgba(255,60,20,.38)")
+            : (dm < 160 ? "rgba(0,240,255,.78)" : "rgba(56,189,248,.34)");
           x.fill();
-          if (dm < 190) { x.beginPath(); x.moveTo(px, py); x.lineTo(mx, my); x.strokeStyle = `rgba(0,240,255,${(1 - dm / 190) * .28})`; x.stroke(); }
+          if (dm < 190) {
+            x.beginPath(); x.moveTo(px, py); x.lineTo(mx, my);
+            x.strokeStyle = hellActive
+              ? `rgba(255,75,20,${(1 - dm / 190) * .35})`
+              : `rgba(0,240,255,${(1 - dm / 190) * .28})`;
+            x.stroke();
+          }
         }
         for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
           const ax = pts[i].x * w, ay = pts[i].y * h, bx = pts[j].x * w, by = pts[j].y * h, d = Math.hypot(ax - bx, ay - by);
-          if (d < 140) { x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.strokeStyle = `rgba(56,189,248,${(1 - d / 140) * .14})`; x.stroke(); }
+          if (d < 140) {
+            x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by);
+            x.strokeStyle = hellActive
+              ? `rgba(255,60,15,${(1 - d / 140) * .22})`
+              : `rgba(56,189,248,${(1 - d / 140) * .14})`;
+            x.stroke();
+          }
         }
+
+        // Draw subtle "6" constellation stars & user connection lines
+        const sPts = getSixPts();
+        if (linked.length > 1) {
+          x.save();
+          x.beginPath();
+          x.moveTo(sPts[linked[0]].x, sPts[linked[0]].y);
+          for (let k = 1; k < linked.length; k++) {
+            x.lineTo(sPts[linked[k]].x, sPts[linked[k]].y);
+          }
+          x.strokeStyle = hellActive ? "rgba(255, 110, 30, 0.92)" : "rgba(0, 240, 255, 0.85)";
+          x.lineWidth = 2.2;
+          x.shadowColor = hellActive ? "#ff3b1d" : "#00f0ff";
+          x.shadowBlur = 12;
+          x.stroke();
+          x.restore();
+        }
+        if (!hellActive && linked.length > 0 && linked.length < sPts.length && mx > 0) {
+          const lastPt = sPts[linked[linked.length - 1]];
+          x.save();
+          x.beginPath();
+          x.moveTo(lastPt.x, lastPt.y);
+          x.lineTo(mx, my);
+          x.setLineDash([5, 5]);
+          x.strokeStyle = "rgba(0, 240, 255, 0.45)";
+          x.lineWidth = 1.4;
+          x.stroke();
+          x.restore();
+        }
+        for (let i = 0; i < sPts.length; i++) {
+          const sp = sPts[i];
+          const isLit = linked.includes(i);
+          const near = Math.hypot(sp.x - mx, sp.y - my) < 42;
+          const pulse = 1 + 0.25 * Math.sin(ts * 4 + i);
+          x.save();
+          x.beginPath();
+          x.arc(sp.x, sp.y, (isLit ? 4.8 : (near ? 4.2 : 2.9)) * (isLit ? 1.0 : pulse * 0.95), 0, 6.283);
+          x.fillStyle = hellActive
+            ? "rgba(255, 120, 30, 0.9)"
+            : (isLit ? "#7ff9ff" : (near ? "rgba(0, 240, 255, 0.95)" : "rgba(95, 225, 255, 0.56)"));
+          if (isLit || near || hellActive) {
+            x.shadowColor = hellActive ? "#ff3300" : "#00f0ff";
+            x.shadowBlur = isLit ? 16 : 9;
+          }
+          x.fill();
+          x.restore();
+        }
+
         requestAnimationFrame(draw);
       }
-      draw();
+      requestAnimationFrame(draw);
     })();
   </script>
 </body>
