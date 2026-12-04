@@ -34,18 +34,23 @@ body{margin:0;font-family:Inter,'Segoe UI',system-ui,sans-serif;background:radia
 .main{padding:22px 26px;overflow-y:auto;max-width:1280px;width:100%}
 .topbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px;padding:12px 16px;background:var(--card);border:1px solid var(--border);border-radius:14px;backdrop-filter:blur(16px)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
-.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px;transition:.2s ease}
+.stat:hover{border-color:rgba(0,240,255,.32);transform:translateY(-2px);box-shadow:0 10px 28px rgba(0,0,0,.45)}
 .stat .k{font-size:11.5px;color:var(--mut);margin-bottom:6px}.stat .v{font-size:22px;font-weight:800;color:#f8fafc}
-.card{background:var(--card);backdrop-filter:blur(16px);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:16px}
+.card{background:var(--card);backdrop-filter:blur(16px);border:1px solid var(--border);border-radius:16px;padding:18px;margin-bottom:16px;transition:border-color .2s ease}
+.card:hover{border-color:rgba(0,240,255,.22)}
 h1{font-size:20px;margin:0 0 6px}h2{font-size:14.5px;margin:0 0 12px;color:#dbeafe;letter-spacing:.2px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 input,select,textarea,button{background:rgba(9,13,22,.96);color:var(--txt);border:1px solid rgba(255,255,255,.11);border-radius:10px;padding:9px 12px;font-size:13px;outline:none;font-family:inherit}
 input:focus,select:focus,textarea:focus{border-color:var(--neon);box-shadow:0 0 0 2px rgba(0,240,255,.12)}
 button,.btn-link{background:rgba(0,240,255,.13);border:1px solid rgba(0,240,255,.4);border-radius:10px;padding:9px 12px;font-size:13px;color:var(--txt);cursor:pointer;font-weight:600;transition:.15s;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 button:hover,.btn-link:hover{background:rgba(0,240,255,.24);transform:translateY(-1px)}
+button:active{transform:translateY(0) scale(.98)}
 button.ghost{background:rgba(255,255,255,.04);border-color:var(--border);color:var(--txt)}
 button.danger{background:rgba(248,113,113,.13);border-color:rgba(248,113,113,.38);color:#fecaca}
-.pane{display:none}.pane.active{display:block}
+.pane{display:none}.pane.active{display:block;animation:paneIn .24s ease}
+@keyframes paneIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#toast:not(:empty){padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th{color:var(--mut);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.055)}
@@ -91,6 +96,7 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
       <div style="font-size:13px;color:var(--mut)">Шлюз: <code id="topHostBadge" style="color:#7ff9ff">renikai-gateway.pages.dev</code> · Бот: <b>@Renikaibot</b></div>
       <div class="row">
         <span id="toast" style="font-size:12.5px;font-weight:600"></span>
+        <button class="ghost" id="sfxAdminBtn" type="button" onclick="SFX.toggle()" style="padding:6px 10px;font-size:12px">🔊 SFX</button>
         <select id="uiLang" onchange="setUiLang(this.value)" style="padding:6px 10px;font-size:12px">
           <option value="ru">Русский</option><option value="uk">Українська</option><option value="en">English</option><option value="tr">Türkçe</option>
         </select>
@@ -313,9 +319,24 @@ const URLS={openrouter:'https://openrouter.ai/api/v1',nvidia:'https://integrate.
 let ADMIN_TOK=sessionStorage.getItem('renik_admin_tok')||''; let MAINT_ON=false;
 const H=()=>({'X-Admin-Secret':ADMIN_TOK,'Content-Type':'application/json'});
 const esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-function notify(msg,err=false){const el=document.getElementById('toast');if(el){el.style.color=err?'#fca5a5':'#6ee7b7';el.innerText=msg;}}
+const SFX=(()=>{
+  let ctx=null, on=true;
+  try{on=localStorage.getItem('renikai_sfx')!=='off';}catch(_){}
+  function ac(){if(!on)return null;if(!ctx){const A=window.AudioContext||window.webkitAudioContext;if(A)ctx=new A();}if(ctx&&ctx.state==='suspended')ctx.resume().catch(()=>{});return ctx;}
+  function sync(){const b=document.getElementById('sfxAdminBtn');if(b)b.innerText=on?'🔊 SFX':'🔇 SFX';}
+  function tone(f,d,tp='sine',v=0.05,ef=null){const c=ac();if(!c)return;const t=c.currentTime,o=c.createOscillator(),g=c.createGain();o.type=tp;o.frequency.setValueAtTime(f,t);if(ef)o.frequency.exponentialRampToValueAtTime(Math.max(30,ef),t+d);g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(v,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+d);o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+d+0.02);}
+  setTimeout(sync,0);
+  return {
+    toggle(){on=!on;try{localStorage.setItem('renikai_sfx',on?'on':'off');}catch(_){}sync();if(on)tone(660,.09,'sine',.06,880);},
+    click(){tone(520,.04,'sine',.04,420);},
+    ok(){tone(523.25,.12,'sine',.055,784);},
+    err(){tone(240,.16,'triangle',.06,160);}
+  };
+})();
+function notify(msg,err=false){const el=document.getElementById('toast');if(el){el.style.color=err?'#fca5a5':'#6ee7b7';el.innerText=msg;}if(err)SFX.err();else if(msg)SFX.ok();}
 function onProvChange(){document.getElementById('pk_url').value=URLS[document.getElementById('pk_prov').value]||'';}
 function showTab(id,el){
+  SFX.click();
   document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
   document.getElementById('pane-'+id).classList.add('active'); if(el)el.classList.add('active');

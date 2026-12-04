@@ -77,11 +77,27 @@
     .card {
       position: relative; overflow: hidden;
       background: var(--card); border: 1px solid var(--border); backdrop-filter: blur(16px);
-      border-radius: 16px; padding: 20px; transition: .2s ease;
+      border-radius: 16px; padding: 20px; transition: border-color .22s ease, transform .22s ease, box-shadow .22s ease;
     }
-    .card:hover { border-color: rgba(0,240,255,.38); transform: translateY(-3px); box-shadow: 0 12px 32px rgba(0,0,0,.5); }
-    .card h3 { margin: 0 0 8px; font-size: 16px; color: #f8fafc; }
-    .card p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .card::before {
+      content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s ease;
+      background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), rgba(0, 240, 255, 0.14), transparent 65%);
+    }
+    .card:hover::before { opacity: 1; }
+    .card:hover { border-color: rgba(0,240,255,.42); transform: translateY(-3px); box-shadow: 0 14px 36px rgba(0,0,0,.55); }
+    .card h3 { margin: 0 0 8px; font-size: 16px; color: #f8fafc; position: relative; z-index: 1; }
+    .card p { margin: 0; color: var(--muted); font-size: 13.5px; position: relative; z-index: 1; }
+    .sfx-btn {
+      background: rgba(255,255,255,0.04); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 9px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; transition: .15s;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .sfx-btn:hover { color: var(--text); border-color: rgba(0,240,255,.35); }
+    .sfx-btn.on { color: #a5f3fc; border-color: rgba(0,240,255,.45); background: rgba(0,240,255,.1); }
+    body.hell-mode .card::before {
+      background: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 84, 24, 0.22), transparent 65%);
+    }
+    body.hell-mode .sfx-btn.on { color: #ffd0bf; border-color: rgba(255, 84, 24, 0.55); background: rgba(255, 58, 18, 0.2); }
     code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: rgba(255,255,255,0.07); padding: 2px 6px; border-radius: 6px; color: #7ff9ff; }
     footer { margin-top: 48px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--border); padding-top: 20px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 
@@ -149,6 +165,7 @@
     <nav class="nav">
       <div class="brand"><img class="brand-logo" src="/logo.png" alt="RenikAI"><span>RenikAI</span></div>
       <div class="langs">
+        <button class="sfx-btn on" id="sfxBtn" type="button" onclick="toggleSfx()" title="UI Sound Effects">🔊 SFX</button>
         <button class="lang-btn" onclick="setLang('uk',this)">Українська</button>
         <button class="lang-btn active" onclick="setLang('ru',this)">Русский</button>
         <button class="lang-btn" onclick="setLang('en',this)">English</button>
@@ -314,12 +331,115 @@
         const k = el.getAttribute("data-i18n");
         if (dict[k]) el.textContent = dict[k];
       });
+      if (typeof updateResetLabel === "function") updateResetLabel(lang);
     }
 
     const saved = localStorage.getItem("renik_site_lang") || (navigator.language || "ru").slice(0, 2);
+    const SFX = (() => {
+      let ctx = null;
+      let enabled = localStorage.getItem("renikai_sfx") !== "off";
+      const starNotes = [523.25, 587.33, 659.25, 783.99, 880.0, 987.77, 1046.5];
+      function ensureCtx() {
+        if (!enabled) return null;
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) ctx = new AC();
+        }
+        if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+        return ctx;
+      }
+      function syncBtn() {
+        const b = document.getElementById("sfxBtn");
+        if (!b) return;
+        b.classList.toggle("on", enabled);
+        b.textContent = enabled ? "🔊 SFX" : "🔇 SFX";
+      }
+      function tone(freq, dur, type = "sine", vol = 0.06, endFreq = null) {
+        const c = ensureCtx();
+        if (!c) return;
+        const t = c.currentTime;
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(freq, t);
+        if (endFreq) o.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(vol, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(g); g.connect(c.destination);
+        o.start(t); o.stop(t + dur + 0.02);
+      }
+      function inferno() {
+        const c = ensureCtx();
+        if (!c) return;
+        const t = c.currentTime;
+        // Deep sub-bass drop
+        const sub = c.createOscillator(), sg = c.createGain();
+        sub.type = "sawtooth";
+        sub.frequency.setValueAtTime(110, t);
+        sub.frequency.exponentialRampToValueAtTime(36, t + 1.15);
+        sg.gain.setValueAtTime(0.001, t);
+        sg.gain.linearRampToValueAtTime(0.18, t + 0.06);
+        sg.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+        const lp = c.createBiquadFilter();
+        lp.type = "lowpass"; lp.frequency.setValueAtTime(380, t);
+        sub.connect(lp); lp.connect(sg); sg.connect(c.destination);
+        sub.start(t); sub.stop(t + 1.35);
+        // Crackling fire burst
+        const len = Math.floor(c.sampleRate * 1.1);
+        const buf = c.createBuffer(1, len, c.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.3);
+        const noise = c.createBufferSource(), bp = c.createBiquadFilter(), ng = c.createGain();
+        noise.buffer = buf;
+        bp.type = "bandpass"; bp.frequency.setValueAtTime(820, t); bp.Q.value = 1.2;
+        ng.gain.setValueAtTime(0.14, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 1.05);
+        noise.connect(bp); bp.connect(ng); ng.connect(c.destination);
+        noise.start(t);
+      }
+      return {
+        init: syncBtn,
+        toggle() {
+          enabled = !enabled;
+          localStorage.setItem("renikai_sfx", enabled ? "on" : "off");
+          syncBtn();
+          if (enabled) tone(660, 0.09, "sine", 0.06, 880);
+        },
+        click() { tone(520, 0.045, "sine", 0.045, 420); },
+        hover() { tone(920, 0.025, "sine", 0.015, 980); },
+        star(step) {
+          const f = starNotes[Math.min(Math.max(0, step - 1), starNotes.length - 1)];
+          tone(f, 0.22, "triangle", 0.075, f * 1.03);
+        },
+        inferno,
+        reset() { tone(580, 0.18, "sine", 0.05, 310); },
+      };
+    })();
+    window.toggleSfx = () => SFX.toggle();
+    SFX.init();
+
+    document.querySelectorAll(".card").forEach(card => {
+      card.addEventListener("mousemove", e => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", (e.clientX - r.left) + "px");
+        card.style.setProperty("--my", (e.clientY - r.top) + "px");
+      });
+      card.addEventListener("mouseenter", () => SFX.hover());
+    });
+    document.querySelectorAll("a.btn, button.lang-btn").forEach(el => {
+      el.addEventListener("click", () => SFX.click());
+    });
+
+    const resetLabels = { ru: "666 · Сбросить тему", uk: "666 · Скинути тему", en: "666 · Reset Theme", tr: "666 · Temayı Sıfırla" };
+    function updateResetLabel(lang) {
+      const rb = document.getElementById("hellResetBtn");
+      if (rb) rb.textContent = resetLabels[lang] || resetLabels.ru;
+    }
+
     const initLang = I18N[saved] ? saved : "ru";
     const initBtn = Array.from(document.querySelectorAll(".lang-btn")).find(b => b.getAttribute("onclick").includes("'" + initLang + "'"));
     setLang(initLang, initBtn);
+    updateResetLabel(initLang);
 
     const GITHUB_REPO = "a17038048-bot/RenikAI";
     (async () => {
@@ -387,6 +507,7 @@
       function triggerHell() {
         hellActive = true;
         document.body.classList.add("hell-mode");
+        SFX.inferno();
         const ov = document.getElementById("hell666Overlay");
         if (ov) {
           ov.classList.add("show");
@@ -399,6 +520,7 @@
         hellActive = false;
         linked = [];
         document.body.classList.remove("hell-mode");
+        SFX.reset();
         const ov = document.getElementById("hell666Overlay");
         if (ov) ov.classList.remove("show");
       };
@@ -423,14 +545,17 @@
         if (!linked.includes(hit)) {
           if (linked.length === 0) {
             linked.push(hit);
+            SFX.star(linked.length);
           } else {
             const last = linked[linked.length - 1];
             // Accept adjacent step along the "6" path (or closing the loop 6->2)
             const isStep = Math.abs(hit - last) === 1 || (last === 6 && hit === 2) || (last === 2 && hit === 6);
             if (isStep) {
               linked.push(hit);
+              SFX.star(linked.length);
             } else {
               linked = [hit];
+              SFX.star(1);
             }
           }
         }
