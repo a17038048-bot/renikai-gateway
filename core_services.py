@@ -139,6 +139,34 @@ MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
             {"display_name": "Renik Think R1", "model_id": "renik/think-r1", "provider": "openrouter", "upstream_model": "deepseek/deepseek-r1:free"},
             {"display_name": "Renik NVIDIA 70B", "model_id": "renik/nvidia-70b", "provider": "nvidia", "upstream_model": "meta/llama-3.3-70b-instruct"},
             {"display_name": "Renik Gemini Flash", "model_id": "renik/gemini-flash", "provider": "gemini", "upstream_model": "gemini-2.5-flash"},
+            {"display_name": "Renik Vision Pro", "model_id": "renik/vision", "provider": "gemini", "upstream_model": "gemini-2.5-pro"},
+        ],
+    },
+    "renik_coding_pack": {
+        "title": "Пакет для кодинга (IDE / Antigravity / ZCode)",
+        "provider": "openrouter",
+        "models": [
+            {"display_name": "Renik Code Architect", "model_id": "renik/code-architect", "provider": "openrouter", "upstream_model": "anthropic/claude-3.7-sonnet"},
+            {"display_name": "Renik Coder Fast", "model_id": "renik/coder-fast", "provider": "openrouter", "upstream_model": "qwen/qwen-2.5-coder-32b-instruct:free"},
+            {"display_name": "Renik DeepSeek Coder", "model_id": "renik/deepseek-code", "provider": "deepseek", "upstream_model": "deepseek-chat"},
+            {"display_name": "Renik Reasoning R1", "model_id": "renik/reasoner", "provider": "deepseek", "upstream_model": "deepseek-reasoner"},
+        ],
+    },
+    "renik_fast_chat": {
+        "title": "Быстрый чат и Telegram-бот (Low Latency)",
+        "provider": "gemini",
+        "models": [
+            {"display_name": "Renik Chat Flash", "model_id": "renik/chat-fast", "provider": "gemini", "upstream_model": "gemini-2.5-flash"},
+            {"display_name": "Renik Chat Lite", "model_id": "renik/chat-lite", "provider": "gemini", "upstream_model": "gemini-2.0-flash"},
+            {"display_name": "Renik Chat Free", "model_id": "renik/chat-free", "provider": "openrouter", "upstream_model": "deepseek/deepseek-chat-v3-0324:free"},
+        ],
+    },
+    "deepseek": {
+        "title": "DeepSeek Direct (V3 + R1)",
+        "provider": "deepseek",
+        "models": [
+            {"display_name": "DeepSeek V3 (Chat)", "model_id": "deepseek-chat"},
+            {"display_name": "DeepSeek R1 (Reasoner)", "model_id": "deepseek-reasoner"},
         ],
     },
     "openrouter_free": {

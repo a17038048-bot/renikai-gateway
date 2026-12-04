@@ -128,16 +128,20 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
 
     <div id="pane-keys" class="pane">
       <div class="card">
-        <h2>Наши API-ключи (sk-renik-...) и Base URL (без привязки к -gateway.onrender.com)</h2>
-        <div class="row" style="margin-bottom:10px">
+        <h2>1. Наши API-ключи (sk-renik-...) и Base URL</h2>
+        <p style="color:var(--mut);font-size:12px;margin:0 0 12px">Обязательно выберите пользователя — созданный ключ и Base URL автоматически отправятся ему в личные сообщения Telegram (@Renikaibot).</p>
+        <div class="row" style="margin-bottom:12px">
           <span style="font-size:12.5px;color:var(--mut)">Base URL:</span>
           <input id="cfgBaseUrl" placeholder="https://renikai-gateway.pages.dev/v1" style="min-width:290px;flex:1;max-width:440px;font-family:monospace;color:#7ff9ff">
-          <button class="ghost" onclick="saveBaseUrl()">Сохранить Base URL</button>
-          <button class="ghost" onclick="copyText(document.getElementById('cfgBaseUrl').value,'Base URL скопирован!')">Копировать Base URL</button>
+          <button class="ghost" onclick="saveBaseUrl()">Сохранить URL</button>
+          <button class="ghost" onclick="copyText(document.getElementById('cfgBaseUrl').value,'Base URL скопирован!')">Копировать URL</button>
         </div>
-        <div class="row">
-          <input id="ok_lbl" placeholder="Кому / метка (напр. Beta #1)" style="width:180px">
-          <input id="ok_tg" placeholder="Telegram ID (опционально)" style="width:180px">
+        <div class="row" style="margin-bottom:10px">
+          <select id="ok_user_sel" onchange="onSelectOurUser(this.value)" style="min-width:240px;flex:1">
+            <option value="">— Выберите пользователя (обязательно) —</option>
+          </select>
+          <input id="ok_tg" placeholder="Или Telegram ID вручную" style="width:170px">
+          <input id="ok_lbl" placeholder="Метка ключа (напр. ПК / IDE)" style="width:175px">
           <select id="ok_rank">
             <option value="user">Пользователь (250K/д)</option>
             <option value="premium">Премиум (1M/д)</option>
@@ -145,9 +149,13 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
             <option value="admin">Админ (Безлимит)</option>
             <option value="owner">Владелец (Безлимит)</option>
           </select>
-          <button onclick="issueOurKey()">+ Выдать наш sk-renik ключ</button>
+          <button onclick="issueOurKey()">+ Выдать ключ и отправить в ЛС</button>
         </div>
         <div id="ok_out" style="margin-top:8px;color:#7ff9ff;font-family:monospace;word-break:break-all"></div>
+        <table style="margin-top:14px">
+          <thead><tr><th>Ключ</th><th>Пользователь</th><th>Telegram ID</th><th>Ранг</th><th>Лимит (день)</th><th>Статус</th><th>Действия</th></tr></thead>
+          <tbody id="ok_rows"></tbody>
+        </table>
       </div>
 
       <div class="card">
@@ -210,8 +218,15 @@ th,td{text-align:left;padding:10px 8px;border-bottom:1px solid rgba(255,255,255,
         <h2>Шаблоны своих Model ID и провайдеров (1 клик)</h2>
         <div class="row" style="margin-bottom:8px">
           <select id="pr_name">
-            <option value="renik_aliases">RenikAI Свои ID (renik/auto, coder-pro, think-r1, nvidia-70b, gemini-flash)</option>
-            <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option><option value="openrouter_top">OpenRouter Pro (Топ платных)</option><option value="nvidia">NVIDIA NIM (Бесплатные/облачные)</option><option value="gemini">Google Gemini (Прямой API)</option><option value="openai">OpenAI GPT</option>
+            <option value="renik_aliases">RenikAI Свои ID (renik/auto, coder-pro, think-r1, nvidia-70b, gemini-flash, vision)</option>
+            <option value="renik_coding_pack">Пакет для кодинга (IDE / Antigravity / ZCode)</option>
+            <option value="renik_fast_chat">Быстрый чат и Telegram-бот (Low Latency)</option>
+            <option value="openrouter_free">OpenRouter Free (Топ бесплатных)</option>
+            <option value="openrouter_top">OpenRouter Pro (Топ платных)</option>
+            <option value="nvidia">NVIDIA NIM (Бесплатные/облачные)</option>
+            <option value="gemini">Google Gemini (Прямой API)</option>
+            <option value="deepseek">DeepSeek Direct (V3 + R1)</option>
+            <option value="openai">OpenAI GPT</option>
           </select>
           <select id="pr_rank">
             <option value="">Ранг: Для всех</option>
@@ -474,18 +489,31 @@ function copyText(txt,msg){
     navigator.clipboard.writeText(txt).then(()=>notify(msg||'✓ Скопировано')).catch(()=>notify(txt));
   }else{notify(txt);}
 }
+function onSelectOurUser(tgVal){
+  if(!tgVal)return;
+  document.getElementById('ok_tg').value=tgVal;
+  const sel=document.getElementById('ok_user_sel');
+  const opt=sel&&sel.options[sel.selectedIndex];
+  if(opt&&opt.dataset&&opt.dataset.rank){
+    const rk=document.getElementById('ok_rank');
+    if(rk)rk.value=opt.dataset.rank;
+  }
+}
 async function issueOurKey(){
-  const tg=document.getElementById('ok_tg').value.trim();
+  const selTg=(document.getElementById('ok_user_sel')||{}).value||'';
+  const tg=(document.getElementById('ok_tg').value.trim()||selTg).trim();
+  if(!tg||!/^-?\d+$/.test(tg)){notify('✕ Обязательно выберите пользователя (Telegram ID)!',true);return;}
   const rank=document.getElementById('ok_rank').value||'user';
   const lbl=document.getElementById('ok_lbl').value.trim()||(rank+' key');
   const limMap={owner:0,admin:0,tester:500000,premium:1000000,user:250000};
-  const r=await fetch('/admin/keys',{method:'POST',headers:H(),body:JSON.stringify({label:lbl,telegram_id:tg?parseInt(tg):null,rank,daily_tokens:limMap[rank]??250000})});
+  const r=await fetch('/admin/keys',{method:'POST',headers:H(),body:JSON.stringify({label:lbl,telegram_id:parseInt(tg,10),rank,daily_tokens:limMap[rank]??250000})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){notify('✕ '+(d.detail||r.status),true);return;}
   const out=document.getElementById('ok_out');
   const base=(document.getElementById('cfgBaseUrl')&&document.getElementById('cfgBaseUrl').value.trim())||d.base_url||'https://renikai-gateway.pages.dev/v1';
-  out.innerHTML=`Ключ: <code>${esc(d.virtual_key||'')}</code> <button class="ghost" style="padding:3px 8px;font-size:11px" onclick="copyText('${esc(d.virtual_key||'')}','Ключ скопирован!')">Копировать ключ</button> · Base URL: <code>${esc(base)}</code>`;
-  notify('✓ Наш API-ключ выдан ('+rank+')!');
+  const dmBadge=d.dm_sent?'<span class="badge ok">✓ Отправлено в ЛС</span>':'<span class="badge off">ЛС не доставлено (бот не запущен у юзера)</span>';
+  out.innerHTML=`Ключ: <code>${esc(d.virtual_key||'')}</code> <button class="ghost" style="padding:3px 8px;font-size:11px" onclick="copyText('${esc(d.virtual_key||'')}','Ключ скопирован!')">Копировать ключ</button> · Base URL: <code>${esc(base)}</code> ${dmBadge}`;
+  notify(d.dm_sent?'✓ Ключ выдан и отправлен в ЛС!':'✓ Ключ выдан ('+rank+')!');
   loadUsers();
 }
 function _parseInlineModels(raw,prov,baseUrl,rank,tg,mkPool,keyId){
@@ -684,6 +712,23 @@ function filterUsers(){const q=(document.getElementById('u_search').value||'').t
 async function loadUsers(){
   const r=await fetch('/admin/keys',{headers:H()}); if(!r.ok)return;
   const list=(await r.json()).keys||[]; document.getElementById('st_users').innerText=list.length;
+  const okSel=document.getElementById('ok_user_sel');
+  if(okSel){
+    const prev=okSel.value;
+    const seen=new Set();
+    let opts='<option value="">— Выберите пользователя (обязательно) —</option>';
+    for(const k of list){
+      if(!k.telegram_id||seen.has(String(k.telegram_id)))continue;
+      seen.add(String(k.telegram_id));
+      opts+=`<option value="${esc(k.telegram_id)}" data-rank="${esc(k.rank||'user')}">${esc(k.label||('ID '+k.telegram_id))} (ID ${esc(k.telegram_id)} · ${esc(k.rank_title||k.rank||'user')})</option>`;
+    }
+    okSel.innerHTML=opts;
+    if(prev)okSel.value=prev;
+  }
+  const okRows=document.getElementById('ok_rows');
+  if(okRows){
+    okRows.innerHTML=list.map(k=>`<tr><td><code>${esc(k.key_prefix)}...</code></td><td>${esc(k.label||'-')}</td><td><code>${esc(k.telegram_id||'-')}</code></td><td><span class="badge">${esc(k.rank_title||k.rank||'user')}</span></td><td>${k.daily_tokens===0?'Безлимит':(k.tokens_used_day+'/'+k.daily_tokens)}</td><td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'Активен':'Выкл'}</span></td><td><button class="ghost" onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Выключить':'Вкл'}</button> <button class="danger" onclick="deleteUser('${encodeURIComponent(k.key_prefix)}')">Удалить</button></td></tr>`).join('')||'<tr><td colspan="7" style="color:var(--mut)">Выданных ключей пока нет</td></tr>';
+  }
   document.getElementById('u_rows').innerHTML=list.map(k=>`<tr><td>${esc(k.label||'-')}</td><td><code>${esc(k.telegram_id||'-')}</code></td><td><select onchange="setUserRank('${encodeURIComponent(k.key_prefix)}',this.value)"><option value="owner" ${k.rank==='owner'?'selected':''}>Владелец</option><option value="admin" ${k.rank==='admin'?'selected':''}>Админ</option><option value="tester" ${k.rank==='tester'?'selected':''}>Тестер</option><option value="premium" ${k.rank==='premium'?'selected':''}>Премиум</option><option value="user" ${k.rank==='user'?'selected':''}>Пользователь</option></select></td><td>${k.daily_tokens===0?'Безлимит':(k.tokens_used_day+'/'+k.daily_tokens)}</td><td><span class="badge ${k.is_active?'ok':'off'}">${k.is_active?'OK':'OFF'}</span></td><td><button class="ghost" onclick="toggleUser('${encodeURIComponent(k.key_prefix)}',${!k.is_active})">${k.is_active?'Блок':'Разблок'}</button> ${k.telegram_id?`<button class="ghost" onclick="quickChat('${esc(k.telegram_id)}')">Чат</button>`:''} <button class="danger" onclick="deleteUser('${encodeURIComponent(k.key_prefix)}')">Удалить</button></td></tr>`).join('');
   filterUsers();
 }

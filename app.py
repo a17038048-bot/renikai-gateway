@@ -228,7 +228,8 @@ _TG_MENU_LABELS: Dict[str, Dict[str, str]] = {
         "update": "↻ Обновления",
         "panel": "▤ Сайт и Админка",
         "support": "◇ Написать админу",
-        "lang": "◈ Язык: Русский (RU/UK/EN/TR)",
+        "settings": "⚙ Настройки",
+        "lang": "◈ Язык: RU",
     },
     "uk": {
         "status": "◈ Профіль і ліміти",
@@ -237,7 +238,8 @@ _TG_MENU_LABELS: Dict[str, Dict[str, str]] = {
         "update": "↻ Оновлення",
         "panel": "▤ Сайт і Адмінка",
         "support": "◇ Написати адміну",
-        "lang": "◈ Мова: Українська (RU/UK/EN/TR)",
+        "settings": "⚙ Налаштування",
+        "lang": "◈ Мова: UK",
     },
     "en": {
         "status": "◈ Profile & Limits",
@@ -246,7 +248,8 @@ _TG_MENU_LABELS: Dict[str, Dict[str, str]] = {
         "update": "↻ Updates",
         "panel": "▤ Website & Admin",
         "support": "◇ Message Admin",
-        "lang": "◈ Language: English (RU/UK/EN/TR)",
+        "settings": "⚙ Settings",
+        "lang": "◈ Language: EN",
     },
     "tr": {
         "status": "◈ Profil ve Limitler",
@@ -255,7 +258,8 @@ _TG_MENU_LABELS: Dict[str, Dict[str, str]] = {
         "update": "↻ Güncellemeler",
         "panel": "▤ Site ve Admin",
         "support": "◇ Yöneticiye Yaz",
-        "lang": "◈ Dil: Türkçe (RU/UK/EN/TR)",
+        "settings": "⚙ Ayarlar",
+        "lang": "◈ Dil: TR",
     },
 }
 
@@ -528,7 +532,10 @@ def _tg_menu_markup(rank: str = "user", lang: str = "ru") -> Dict[str, Any]:
             {"text": lbl["update"], "callback_data": "act:update"},
             {"text": lbl["support"], "callback_data": "act:support"},
         ])
-    rows.append([{"text": lbl["lang"], "callback_data": "act:lang"}])
+    rows.append([
+        {"text": lbl["settings"], "callback_data": "act:settings"},
+        {"text": lbl["lang"], "callback_data": "act:lang"},
+    ])
     return {"inline_keyboard": rows}
 
 
@@ -550,9 +557,72 @@ def _tg_text_to_action(text: str) -> Optional[str]:
         return "support"
     if low in ("язык", "мова", "language", "dil", "lang"):
         return "lang"
+    if any(k in low for k in ("настрой", "налаштув", "setting", "ayar")):
+        return "settings"
     if low in ("меню", "menu", "старт", "start", "главная", "головна", "ana menü"):
         return "start"
     return None
+
+
+_TG_USER_SETTINGS: Dict[int, Dict[str, Any]] = {}
+_TG_BUSINESS_CONNECTIONS: Dict[str, int] = {}
+_STYLE_ORDER = ("balanced", "concise", "detailed", "coder")
+_STYLE_LABELS = {
+    "ru": {"balanced": "Баланс", "concise": "Коротко", "detailed": "Подробно", "coder": "Кодер"},
+    "uk": {"balanced": "Баланс", "concise": "Коротко", "detailed": "Детально", "coder": "Кодер"},
+    "en": {"balanced": "Balanced", "concise": "Concise", "detailed": "Detailed", "coder": "Coder"},
+    "tr": {"balanced": "Dengeli", "concise": "Kısa", "detailed": "Detaylı", "coder": "Kodlayıcı"},
+}
+_STYLE_PROMPTS = {
+    "balanced": "",
+    "concise": "Answer concisely and directly in 2-4 sentences.",
+    "detailed": "Provide a thorough, structured, and detailed explanation.",
+    "coder": "Focus on clean, production-ready code and technical accuracy.",
+}
+
+
+def _get_tg_settings(tg_id: int) -> Dict[str, Any]:
+    return _TG_USER_SETTINGS.setdefault(int(tg_id), {"model": "", "style": "balanced", "biz_auto": True})
+
+
+def _tg_settings_text(tg_id: int, lang: str, models: List[Dict[str, Any]]) -> str:
+    cfg = _get_tg_settings(tg_id)
+    st_map = _STYLE_LABELS.get(lang, _STYLE_LABELS["ru"])
+    st_lbl = st_map.get(cfg.get("style", "balanced"), "Balanced")
+    biz_lbl = ("✅ Вкл" if lang == "ru" else "✅ Увімк" if lang == "uk" else "✅ On") if cfg.get("biz_auto", True) else ("⏸ Выкл" if lang == "ru" else "⏸ Вимк" if lang == "uk" else "⏸ Off")
+    cur_m = cfg.get("model") or ("Авто" if lang in ("ru", "uk") else "Auto")
+    hdr = {"ru": "⚙ <b>Настройки RenikAI</b>", "uk": "⚙ <b>Налаштування RenikAI</b>", "en": "⚙ <b>RenikAI Settings</b>", "tr": "⚙ <b>RenikAI Ayarları</b>"}.get(lang, "⚙ <b>Настройки RenikAI</b>")
+    return (
+        f"{hdr}\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"• <b>Модель:</b> <code>{cur_m}</code>\n"
+        f"• <b>Стиль ответов:</b> {st_lbl}\n"
+        f"• <b>Автоматизация чатов (Business):</b> {biz_lbl}\n"
+        f"• <b>Доступно моделей:</b> {len(models)}\n\n"
+        "Нажмите кнопку ниже для изменения:"
+    )
+
+
+def _tg_settings_markup(tg_id: int, lang: str, models: List[Dict[str, Any]]) -> Dict[str, Any]:
+    cfg = _get_tg_settings(tg_id)
+    st_map = _STYLE_LABELS.get(lang, _STYLE_LABELS["ru"])
+    st_lbl = st_map.get(cfg.get("style", "balanced"), "Balanced")
+    biz_on = cfg.get("biz_auto", True)
+    rows: List[List[Dict[str, str]]] = [
+        [
+            {"text": f"🤖 Автоматизация чатов: {'ON' if biz_on else 'OFF'}", "callback_data": "setcfg:biz"},
+            {"text": f"🎭 Стиль: {st_lbl}", "callback_data": "setcfg:style"},
+        ],
+        [
+            {"text": "◈ Язык / Language", "callback_data": "act:lang"},
+            {"text": "⚡ Модель: Авто", "callback_data": "setcfg:model_auto"},
+        ],
+    ]
+    for idx, m in enumerate(models[:4]):
+        mark = "✓ " if cfg.get("model") == m["id"] else ""
+        rows.append([{"text": f"{mark}{m['name']} ({m['id']})", "callback_data": f"setcfg:model:{idx}"}])
+    rows.append([{"text": "← Назад в меню", "callback_data": "act:start"}])
+    return {"inline_keyboard": rows}
 
 
 async def _tg_send(
@@ -560,19 +630,23 @@ async def _tg_send(
     chat_id: int,
     text: str,
     reply_markup: Optional[Dict[str, Any]] = None,
-) -> None:
+    business_connection_id: Optional[str] = None,
+) -> bool:
     if not TELEGRAM_BOT_TOKEN:
-        return
+        return False
     payload: Dict[str, Any] = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
     if reply_markup:
         payload["reply_markup"] = reply_markup
+    if business_connection_id:
+        payload["business_connection_id"] = business_connection_id
     try:
-        await cli.post(
+        r = await cli.post(
             f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
             json=payload,
         )
+        return r.status_code < 400
     except Exception:
-        pass
+        return False
 
 
 def _tg_safe_caption(text: str, limit: int = 980) -> str:
@@ -634,6 +708,16 @@ async def _tg_handle_action(
     menu = _tg_menu_markup(rank, lang)
     if MAINTENANCE_STATE.get("enabled") and not _is_maintenance_bypass(rank):
         await _tg_send(cli, chat_id, str(MAINTENANCE_STATE.get("message") or _tg_t(lang, "maint")))
+        return
+
+    if action == "settings":
+        models = await db.resolve_models_for_user(int(tg_id), user_rank=rank)
+        await _tg_send(
+            cli,
+            chat_id,
+            _tg_settings_text(int(tg_id), lang, models),
+            reply_markup=_tg_settings_markup(int(tg_id), lang, models),
+        )
         return
 
     if action == "lang":
@@ -887,6 +971,34 @@ async def _telegram_bot_loop() -> None:
                             if not await _tg_send_photo(cli, int(chat_id), rk_cb, caption, reply_markup=menu_cb):
                                 await _tg_send(cli, int(chat_id), caption, reply_markup=menu_cb)
                             continue
+                        if chat_id and tg_id and cb_data.startswith("setcfg:"):
+                            rk_cfg = await _get_tg_rank(int(tg_id))
+                            lang_cfg = _get_tg_lang(int(tg_id), str(user.get("language_code") or ""))
+                            cfg = _get_tg_settings(int(tg_id))
+                            models_cfg = await db.resolve_models_for_user(int(tg_id), user_rank=rk_cfg)
+                            sub = cb_data.split(":", 1)[1]
+                            if sub == "biz":
+                                cfg["biz_auto"] = not bool(cfg.get("biz_auto", True))
+                            elif sub == "style":
+                                cur_st = cfg.get("style", "balanced")
+                                nxt = (_STYLE_ORDER.index(cur_st) + 1) % len(_STYLE_ORDER) if cur_st in _STYLE_ORDER else 0
+                                cfg["style"] = _STYLE_ORDER[nxt]
+                            elif sub == "model_auto":
+                                cfg["model"] = ""
+                            elif sub.startswith("model:"):
+                                try:
+                                    idx = int(sub.split(":", 1)[1])
+                                    if 0 <= idx < len(models_cfg):
+                                        cfg["model"] = models_cfg[idx]["id"]
+                                except Exception:
+                                    pass
+                            await _tg_send(
+                                cli,
+                                int(chat_id),
+                                _tg_settings_text(int(tg_id), lang_cfg, models_cfg),
+                                reply_markup=_tg_settings_markup(int(tg_id), lang_cfg, models_cfg),
+                            )
+                            continue
                         if chat_id and tg_id and cb_data.startswith("act:"):
                             await _tg_handle_action(
                                 cli,
@@ -897,6 +1009,71 @@ async def _telegram_bot_loop() -> None:
                                 cb_data.split(":", 1)[1],
                                 lang_hint=str(user.get("language_code") or ""),
                             )
+                        continue
+
+                    bc = upd.get("business_connection")
+                    if bc:
+                        bc_id = str(bc.get("id") or "")
+                        bc_uid = (bc.get("user") or {}).get("id")
+                        if bc_id and bc_uid:
+                            if bc.get("is_enabled", True):
+                                _TG_BUSINESS_CONNECTIONS[bc_id] = int(bc_uid)
+                                bc_lang = _get_tg_lang(int(bc_uid))
+                                await _tg_send(
+                                    cli,
+                                    int(bc.get("user_chat_id") or bc_uid),
+                                    "✅ <b>Автоматизация чатов (Telegram Business) подключена!</b>\nБот будет отвечать от вашего имени. Управлять можно в <b>⚙ Настройки</b>.",
+                                )
+                            else:
+                                _TG_BUSINESS_CONNECTIONS.pop(bc_id, None)
+                        continue
+
+                    bmsg = upd.get("business_message")
+                    if bmsg:
+                        bc_id = str(bmsg.get("business_connection_id") or "")
+                        b_text = str(bmsg.get("text") or "").strip()
+                        b_chat_id = (bmsg.get("chat") or {}).get("id")
+                        b_from_id = (bmsg.get("from") or {}).get("id")
+                        owner_uid = _TG_BUSINESS_CONNECTIONS.get(bc_id)
+                        if bc_id and b_text and b_chat_id and owner_uid and b_from_id != owner_uid:
+                            cfg = _get_tg_settings(owner_uid)
+                            if cfg.get("biz_auto", True):
+                                rk_b = await _get_tg_rank(owner_uid)
+                                models_b = await db.resolve_models_for_user(owner_uid, user_rank=rk_b)
+                                m_cands = ([cfg["model"]] if cfg.get("model") else []) + [m["id"] for m in models_b if m["id"] != cfg.get("model")]
+                                for fm in ("openrouter/free", "deepseek/deepseek-chat-v3-0324:free"):
+                                    if fm not in m_cands:
+                                        m_cands.append(fm)
+                                st_extra = _STYLE_PROMPTS.get(cfg.get("style", "balanced"), "")
+                                sys_p = f"{RENIK_IDENTITY_SYSTEM_PROMPT}\n{st_extra}".strip()
+                                b_reply = ""
+                                for cm in m_cands[:3]:
+                                    r_cands = await db.resolve_route_candidates(
+                                        requested_model=cm,
+                                        telegram_id=owner_uid,
+                                        user_rank=rk_b,
+                                        fallback_base=UPSTREAM_BASE,
+                                        env_keys=master_pool.get_candidate_keys(),
+                                        master_pool=master_pool,
+                                    )
+                                    for rc in r_cands:
+                                        try:
+                                            resp = await cli.post(
+                                                f"{rc.base_url}/chat/completions",
+                                                headers={"Authorization": f"Bearer {rc.api_key}", "Content-Type": "application/json", "HTTP-Referer": _public_base_url(), "X-Title": "RenikAI"},
+                                                json={"model": rc.upstream_model, "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": b_text}]},
+                                                timeout=45.0,
+                                            )
+                                            if resp.status_code < 400:
+                                                b_reply = str(((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                                                if b_reply:
+                                                    break
+                                        except Exception:
+                                            pass
+                                    if b_reply:
+                                        break
+                                if b_reply:
+                                    await _tg_send(cli, int(b_chat_id), b_reply[:4000], business_connection_id=bc_id)
                         continue
 
                     msg = upd.get("message") or {}
@@ -945,10 +1122,13 @@ async def _telegram_bot_loop() -> None:
                             await _tg_send(cli, int(chat_id), _tg_t(lang, "no_active_keys"), reply_markup=menu_cur)
                             continue
                         models = await db.resolve_models_for_user(int(tg_id), user_rank=rk)
-                        model_candidates = [m["id"] for m in models] if models else []
+                        cfg_u = _get_tg_settings(int(tg_id))
+                        model_candidates = ([cfg_u["model"]] if cfg_u.get("model") else []) + [m["id"] for m in models if m["id"] != cfg_u.get("model")]
                         for free_m in ("openrouter/free", "deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"):
                             if free_m not in model_candidates:
                                 model_candidates.append(free_m)
+                        st_extra = _STYLE_PROMPTS.get(cfg_u.get("style", "balanced"), "")
+                        sys_prompt_u = f"{RENIK_IDENTITY_SYSTEM_PROMPT}\n{st_extra}".strip()
                         reply_text = ""
                         last_err = ""
                         for chosen_model in model_candidates[:4]:
@@ -974,7 +1154,7 @@ async def _telegram_bot_loop() -> None:
                                         json={
                                             "model": rc.upstream_model,
                                             "messages": [
-                                                {"role": "system", "content": RENIK_IDENTITY_SYSTEM_PROMPT},
+                                                {"role": "system", "content": sys_prompt_u},
                                                 {"role": "user", "content": text},
                                             ],
                                         },
@@ -1576,7 +1756,11 @@ async def admin_set_base_url(request: Request, _admin: None = Depends(require_ad
 @app.post("/admin/keys")
 async def admin_create_key(request: Request, _admin: None = Depends(require_admin)):
     data = await request.json()
-    rank = str(data.get("rank") or "").strip().lower()
+    tg_raw = data.get("telegram_id")
+    if tg_raw is None or not str(tg_raw).strip().lstrip("-").isdigit():
+        raise HTTPException(status_code=400, detail="Выберите пользователя (Telegram ID обязателен)")
+    tg_id = int(str(tg_raw).strip())
+    rank = str(data.get("rank") or "user").strip().lower()
     spec = RANKS_CONFIG.get(rank)
     rpm = int(data.get("rpm_limit") or (spec["rpm_limit"] if spec else 30))
     tpm = int(data.get("tpm_limit") or (spec["tpm_limit"] if spec else 60000))
@@ -1586,9 +1770,37 @@ async def admin_create_key(request: Request, _admin: None = Depends(require_admi
         rpm_limit=rpm,
         tpm_limit=tpm,
         daily_tokens=daily,
-        telegram_id=data.get("telegram_id"),
+        telegram_id=tg_id,
     )
-    return {"virtual_key": raw, "prefix": rec.key_prefix, "daily_tokens": rec.daily_tokens, "base_url": _public_v1_url(request)}
+    v1_url = _public_v1_url(request)
+    dm_sent = False
+    if TELEGRAM_BOT_TOKEN and tg_id:
+        lang = _get_tg_lang(tg_id)
+        rk_title = _tg_rank_title(rank, lang)
+        lim_txt = _tg_t(lang, "unlimited") if daily <= 0 else f"{daily:,} / день"
+        dm_msg = (
+            "🔑 <b>Ваш персональный API-ключ RenikAI</b>\n"
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"• <b>API Key:</b> <code>{raw}</code>\n"
+            f"• <b>Base URL:</b> <code>{v1_url}</code>\n"
+            f"• <b>Ранг:</b> {rk_title}\n"
+            f"• <b>Лимит:</b> {lim_txt}\n\n"
+            "Скопируйте ключ и Base URL в настройки RenikAI или вашей IDE."
+        )
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as cli:
+                res = await _tg_send(cli, tg_id, dm_msg)
+                dm_sent = bool(res)
+        except Exception:
+            dm_sent = False
+    return {
+        "virtual_key": raw,
+        "prefix": rec.key_prefix,
+        "daily_tokens": rec.daily_tokens,
+        "telegram_id": tg_id,
+        "base_url": v1_url,
+        "dm_sent": dm_sent,
+    }
 
 
 @app.post("/admin/keys/{prefix}/toggle")
