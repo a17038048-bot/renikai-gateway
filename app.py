@@ -585,11 +585,34 @@ def _get_tg_settings(tg_id: int) -> Dict[str, Any]:
     return _TG_USER_SETTINGS.setdefault(int(tg_id), {"model": "", "style": "balanced", "biz_auto": True})
 
 
+def _tg_is_biz_connected(tg_id: int) -> bool:
+    uid = int(tg_id)
+    return any(owner_id == uid for owner_id in _TG_BUSINESS_CONNECTIONS.values())
+
+
+async def _tg_check_bot_business_mode(cli: httpx.AsyncClient) -> Tuple[bool, str]:
+    """Query Telegram getMe to verify if Business Mode is enabled in @BotFather."""
+    if not TELEGRAM_BOT_TOKEN:
+        return False, ""
+    try:
+        r = await cli.get(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getMe", timeout=8.0)
+        if r.status_code == 200:
+            res = (r.json() or {}).get("result") or {}
+            return bool(res.get("can_connect_to_business", False)), str(res.get("username") or "Renikaibot")
+    except Exception:
+        pass
+    return False, "Renikaibot"
+
+
 def _tg_settings_text(tg_id: int, lang: str, models: List[Dict[str, Any]]) -> str:
     cfg = _get_tg_settings(tg_id)
     st_map = _STYLE_LABELS.get(lang, _STYLE_LABELS["ru"])
     st_lbl = st_map.get(cfg.get("style", "balanced"), "Balanced")
-    biz_lbl = ("✅ Вкл" if lang == "ru" else "✅ Увімк" if lang == "uk" else "✅ On") if cfg.get("biz_auto", True) else ("⏸ Выкл" if lang == "ru" else "⏸ Вимк" if lang == "uk" else "⏸ Off")
+    is_conn = _tg_is_biz_connected(tg_id)
+    if is_conn:
+        biz_lbl = ("🟢 Подключено · " + ("Вкл" if cfg.get("biz_auto", True) else "Пауза"))
+    else:
+        biz_lbl = "⚪ Не подключено"
     cur_m = cfg.get("model") or ("Авто" if lang in ("ru", "uk") else "Auto")
     hdr = {"ru": "⚙ <b>Настройки RenikAI</b>", "uk": "⚙ <b>Налаштування RenikAI</b>", "en": "⚙ <b>RenikAI Settings</b>", "tr": "⚙ <b>RenikAI Ayarları</b>"}.get(lang, "⚙ <b>Настройки RenikAI</b>")
     return (
@@ -608,9 +631,14 @@ def _tg_settings_markup(tg_id: int, lang: str, models: List[Dict[str, Any]]) -> 
     st_map = _STYLE_LABELS.get(lang, _STYLE_LABELS["ru"])
     st_lbl = st_map.get(cfg.get("style", "balanced"), "Balanced")
     biz_on = cfg.get("biz_auto", True)
+    biz_btn_txt = (
+        f"🤖 Business: {'ON' if biz_on else 'OFF'}"
+        if _tg_is_biz_connected(tg_id)
+        else "🤖 Business: Подключить / Проверить"
+    )
     rows: List[List[Dict[str, str]]] = [
         [
-            {"text": f"🤖 Автоматизация чатов: {'ON' if biz_on else 'OFF'}", "callback_data": "setcfg:biz"},
+            {"text": biz_btn_txt, "callback_data": "setcfg:biz"},
             {"text": f"🎭 Стиль: {st_lbl}", "callback_data": "setcfg:style"},
         ],
         [
@@ -927,11 +955,12 @@ async def _telegram_bot_loop() -> None:
         except Exception:
             pass
 
+        _allowed = json.dumps(["message", "callback_query", "business_connection", "business_message", "edited_business_message"])
         while True:
             try:
                 r = await cli.get(
                     f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates",
-                    params={"offset": offset, "timeout": 25},
+                    params={"offset": offset, "timeout": 25, "allowed_updates": _allowed},
                 )
                 if r.status_code != 200:
                     await asyncio.sleep(5)
@@ -978,6 +1007,44 @@ async def _telegram_bot_loop() -> None:
                             models_cfg = await db.resolve_models_for_user(int(tg_id), user_rank=rk_cfg)
                             sub = cb_data.split(":", 1)[1]
                             if sub == "biz":
+                                can_biz, bot_uname = await _tg_check_bot_business_mode(cli)
+                                if not can_biz:
+                                    await _tg_send(
+                                        cli,
+                                        int(chat_id),
+                                        "⚠️ <b>Telegram отклоняет подключение Business!</b>\n\n"
+                                        f"У бота <code>@{bot_uname}</code> в <b>@BotFather</b> ещё выключен режим <b>Business Mode</b>.\n\n"
+                                        "<b>Как включить (10 секунд):</b>\n"
+                                        "1. Откройте @BotFather → <code>/mybots</code>\n"
+                                        f"2. Выберите <code>@{bot_uname}</code> → <b>Bot Settings</b>\n"
+                                        "3. Нажмите <b>Business Mode</b> → <b>Turn on</b>\n\n"
+                                        "После этого нажмите «Проверить ещё раз».",
+                                        reply_markup={
+                                            "inline_keyboard": [
+                                                [{"text": "🔧 Открыть @BotFather", "url": "https://t.me/BotFather"}],
+                                                [{"text": "🔄 Проверить ещё раз", "callback_data": "setcfg:biz"}],
+                                                [{"text": "← Назад в настройки", "callback_data": "act:settings"}],
+                                            ]
+                                        },
+                                    )
+                                    continue
+                                if not _tg_is_biz_connected(int(tg_id)):
+                                    await _tg_send(
+                                        cli,
+                                        int(chat_id),
+                                        "🔗 <b>Бот готов, но ваш аккаунт ещё не привязан!</b>\n\n"
+                                        "1. Откройте в Telegram: <b>Настройки → Telegram Business → Чат-боты (Автоматизация чатов)</b>\n"
+                                        f"2. Введите <code>@{bot_uname}</code> и нажмите <b>Добавить</b>\n\n"
+                                        "После добавления бот пришлёт уведомление и начнёт отвечать в личных чатах.",
+                                        reply_markup={
+                                            "inline_keyboard": [
+                                                [{"text": "🤖 Открыть @Renikaibot", "url": f"https://t.me/{bot_uname}"}],
+                                                [{"text": "🔄 Проверить подключение", "callback_data": "setcfg:biz"}],
+                                                [{"text": "← Назад в настройки", "callback_data": "act:settings"}],
+                                            ]
+                                        },
+                                    )
+                                    continue
                                 cfg["biz_auto"] = not bool(cfg.get("biz_auto", True))
                             elif sub == "style":
                                 cur_st = cfg.get("style", "balanced")
