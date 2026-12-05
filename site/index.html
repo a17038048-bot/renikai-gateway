@@ -493,7 +493,16 @@
 
       const rs = () => { w = c.width = innerWidth; h = c.height = innerHeight; };
       addEventListener("resize", rs); rs();
-      addEventListener("mousemove", e => { mx = e.clientX; my = e.clientY; });
+      addEventListener("mousemove", e => {
+        mx = e.clientX; my = e.clientY;
+        if (!hellActive) {
+          const sPts = getSixPts();
+          const overStar = sPts.some(sp => Math.hypot(sp.x - mx, sp.y - my) < 38);
+          document.body.style.cursor = overStar ? "pointer" : "";
+        } else {
+          document.body.style.cursor = "";
+        }
+      });
 
       function getSixPts() {
         const narrow = w < 860;
@@ -532,7 +541,7 @@
         if (hellActive) return;
         if (e.target && e.target.closest && e.target.closest("a,button,input,select,textarea")) return;
         const sPts = getSixPts();
-        let hit = -1, bestD = 30;
+        let hit = -1, bestD = 38;
         for (let i = 0; i < sPts.length; i++) {
           const d = Math.hypot(e.clientX - sPts[i].x, e.clientY - sPts[i].y);
           if (d < bestD) { bestD = d; hit = i; }
@@ -542,21 +551,8 @@
           return;
         }
         if (!linked.includes(hit)) {
-          if (linked.length === 0) {
-            linked.push(hit);
-            SFX.star(linked.length);
-          } else {
-            const last = linked[linked.length - 1];
-            // Accept adjacent step along the "6" path (or closing the loop 6->2)
-            const isStep = Math.abs(hit - last) === 1 || (last === 6 && hit === 2) || (last === 2 && hit === 6);
-            if (isStep) {
-              linked.push(hit);
-              SFX.star(linked.length);
-            } else {
-              linked = [hit];
-              SFX.star(1);
-            }
-          }
+          linked.push(hit);
+          SFX.star(linked.length);
         }
         if (linked.length === sPts.length) {
           triggerHell();
@@ -633,8 +629,17 @@
           }
         }
 
-        // Draw subtle "6" constellation stars & user connection lines
+        // Draw subtle "6" constellation guide, stars & user connection lines
         const sPts = getSixPts();
+        x.save();
+        x.beginPath();
+        x.moveTo(sPts[0].x, sPts[0].y);
+        for (let i = 1; i < sPts.length; i++) x.lineTo(sPts[i].x, sPts[i].y);
+        x.lineTo(sPts[2].x, sPts[2].y);
+        x.strokeStyle = hellActive ? "rgba(255, 90, 20, 0.35)" : "rgba(0, 240, 255, 0.16)";
+        x.lineWidth = 1.2;
+        x.stroke();
+        x.restore();
         if (linked.length > 1) {
           x.save();
           x.beginPath();
@@ -642,10 +647,10 @@
           for (let k = 1; k < linked.length; k++) {
             x.lineTo(sPts[linked[k]].x, sPts[linked[k]].y);
           }
-          x.strokeStyle = hellActive ? "rgba(255, 110, 30, 0.92)" : "rgba(0, 240, 255, 0.85)";
-          x.lineWidth = 2.2;
+          x.strokeStyle = hellActive ? "rgba(255, 110, 30, 0.92)" : "rgba(0, 240, 255, 0.9)";
+          x.lineWidth = 2.4;
           x.shadowColor = hellActive ? "#ff3b1d" : "#00f0ff";
-          x.shadowBlur = 12;
+          x.shadowBlur = 14;
           x.stroke();
           x.restore();
         }
@@ -667,15 +672,20 @@
           const near = Math.hypot(sp.x - mx, sp.y - my) < 42;
           const pulse = 1 + 0.25 * Math.sin(ts * 4 + i);
           x.save();
-          x.beginPath();
-          x.arc(sp.x, sp.y, (isLit ? 4.8 : (near ? 4.2 : 2.9)) * (isLit ? 1.0 : pulse * 0.95), 0, 6.283);
-          x.fillStyle = hellActive
-            ? "rgba(255, 120, 30, 0.9)"
-            : (isLit ? "#7ff9ff" : (near ? "rgba(0, 240, 255, 0.95)" : "rgba(95, 225, 255, 0.56)"));
-          if (isLit || near || hellActive) {
-            x.shadowColor = hellActive ? "#ff3300" : "#00f0ff";
-            x.shadowBlur = isLit ? 16 : 9;
+          if (near && !isLit && !hellActive) {
+            x.beginPath();
+            x.arc(sp.x, sp.y, 10 * pulse, 0, 6.283);
+            x.strokeStyle = "rgba(0, 240, 255, 0.42)";
+            x.lineWidth = 1.2;
+            x.stroke();
           }
+          x.beginPath();
+          x.arc(sp.x, sp.y, (isLit ? 5.4 : (near ? 4.8 : 3.8)) * (isLit ? 1.0 : pulse * 0.95), 0, 6.283);
+          x.fillStyle = hellActive
+            ? "rgba(255, 120, 30, 0.95)"
+            : (isLit ? "#a5f9ff" : (near ? "#00f0ff" : "rgba(110, 235, 255, 0.78)"));
+          x.shadowColor = hellActive ? "#ff3300" : "#00f0ff";
+          x.shadowBlur = isLit ? 18 : (near ? 14 : 8);
           x.fill();
           x.restore();
         }

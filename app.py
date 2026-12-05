@@ -1467,12 +1467,16 @@ async def _key_effective_rank(key_rec: VirtualKeyRecord) -> str:
 
 
 @app.get("/v1/models")
-async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
+async def list_models(
+    discover: bool = False,
+    key_rec: VirtualKeyRecord = Depends(require_virtual_key),
+):
     _check_key_maintenance(key_rec)
     user_rank = await _key_effective_rank(key_rec)
+    custom_models: List[Dict[str, Any]] = []
     if db.configured:
         custom_models = await db.resolve_models_for_user(key_rec.telegram_id, user_rank=user_rank)
-        if custom_models:
+        if custom_models and not discover:
             return {
                 "object": "list",
                 "data": [
@@ -1489,6 +1493,8 @@ async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
             }
     candidates = await _resolve_upstream_candidates(key_rec.telegram_id, user_rank=user_rank)
     if not candidates:
+        if custom_models:
+            return {"object": "list", "data": [{"id": m["id"], "name": m["name"], "provider": m["provider"], "object": "model"} for m in custom_models]}
         raise HTTPException(status_code=503, detail="No upstream provider API keys configured")
     base_url, active_key = candidates[0]
     async with httpx.AsyncClient(timeout=20.0, trust_env=False) as cli:
@@ -1496,6 +1502,20 @@ async def list_models(key_rec: VirtualKeyRecord = Depends(require_virtual_key)):
             f"{base_url}/models",
             headers={"Authorization": f"Bearer {active_key}"},
         )
+        if r.status_code >= 400:
+            if custom_models:
+                return {"object": "list", "data": [{"id": m["id"], "name": m["name"], "provider": m["provider"], "object": "model"} for m in custom_models]}
+            raise HTTPException(status_code=r.status_code, detail=r.text[:400])
+        payload = r.json()
+        if custom_models and isinstance(payload, dict):
+            existing_ids = {str(x.get("id")) for x in (payload.get("data") or []) if isinstance(x, dict)}
+            merged = [
+                {"id": m["id"], "name": m["name"], "provider": m["provider"], "custom": True, "object": "model"}
+                for m in custom_models
+                if m["id"] not in existing_ids
+            ] + list(payload.get("data") or [])
+            payload["data"] = merged
+        return payload
     return Response(content=r.content, status_code=r.status_code, media_type="application/json")
 
 
@@ -1890,6 +1910,72 @@ async def admin_list_provider_keys(_admin: None = Depends(require_admin)):
         "multikeys": await db.list_multikey_pools(),
         "providers": PROVIDER_BASE_URLS,
     }
+
+
+@app.post("/admin/provider-keys/discover")
+async def admin_discover_provider_models(request: Request, _admin: None = Depends(require_admin)):
+    """Query upstream /models API using a selected provider key, pool, or all active keys."""
+    data = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    key_id = str(data.get("key_id") or "").strip()
+    pool_name = str(data.get("pool_name") or "").strip()
+    provider_filter = str(data.get("provider") or "").strip().lower()
+
+    records = await db._fetch_active_provider_records()
+    if key_id:
+        records = [r for r in records if str(r.id) == key_id]
+    elif pool_name:
+        records = [r for r in records if r.pool_name == pool_name]
+    elif provider_filter:
+        records = [r for r in records if r.provider == provider_filter]
+
+    if not records and UPSTREAM_API_KEYS:
+        env_keys = master_pool.get_candidate_keys()
+        if env_keys:
+            from core_services import ProviderKeyRecord
+            records = [ProviderKeyRecord(id="env", label="ENV", provider="openrouter", base_url=UPSTREAM_BASE, api_key=env_keys[0])]
+
+    if not records:
+        return {"ok": False, "models": [], "errors": ["Нет активных ключей провайдеров"]}
+
+    # Deduplicate by (provider, base_url) so we check each configured upstream once
+    checked_targets = set()
+    discovered: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    async with httpx.AsyncClient(timeout=15.0, trust_env=False) as cli:
+        for rec in records:
+            target = (rec.provider, rec.base_url.rstrip("/"))
+            if target in checked_targets:
+                continue
+            checked_targets.add(target)
+            try:
+                r = await cli.get(
+                    f"{rec.base_url.rstrip('/')}/models",
+                    headers={"Authorization": f"Bearer {rec.api_key}"},
+                )
+                if r.status_code >= 400:
+                    errors.append(f"{rec.provider} ({rec.label or rec.id}): HTTP {r.status_code}")
+                    continue
+                payload = r.json()
+                items = payload.get("data") if isinstance(payload, dict) else payload
+                if isinstance(items, list):
+                    for m in items[:80]:
+                        if not isinstance(m, dict):
+                            continue
+                        mid = str(m.get("id") or m.get("name") or "").strip()
+                        if not mid:
+                            continue
+                        discovered.append({
+                            "id": mid,
+                            "name": str(m.get("name") or mid),
+                            "provider": rec.provider,
+                            "base_url": rec.base_url,
+                            "key_id": str(rec.id) if rec.id != "env" else "",
+                            "pool_name": rec.pool_name or "",
+                        })
+            except Exception as exc:
+                errors.append(f"{rec.provider}: {str(exc)[:100]}")
+
+    return {"ok": True, "models": discovered, "errors": errors, "checked": len(checked_targets)}
 
 
 @app.post("/admin/provider-keys")
