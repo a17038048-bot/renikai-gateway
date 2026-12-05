@@ -16,6 +16,7 @@ Responsibilities:
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
 import time
@@ -937,6 +938,10 @@ async def _telegram_bot_loop() -> None:
     offset = 0
     async with httpx.AsyncClient(timeout=35.0, trust_env=False) as cli:
         try:
+            await cli.post(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/deleteWebhook",
+                json={"drop_pending_updates": False},
+            )
             await cli.post(
                 f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/setMyCommands",
                 json={
